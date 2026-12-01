@@ -1007,7 +1007,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.1.1';
+const APP_BUILD = '2026.12.1.2';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -5025,8 +5025,10 @@ function voteModeSwitchHtml(){
 function beginTrial(){
   if(!game.court.nomination) return;
   game.court.nomination.trialActive = true;
-  // Nominator starts already marked Voted.
-  game.court.nomination.votes[game.court.nomination.nominatorId] = true;
+  // A living nominator starts already marked Voted. A dead nominator does not: with no ghost
+  // vote left they can't vote at all, and with one left it's their choice (a Yes spends it).
+  const forcedYes = courtForcedYesId(game.court.nomination);
+  if(forcedYes) game.court.nomination.votes[forcedYes] = true;
   appOpenVoteWindow();
   saveGame();
   refreshCourt();
@@ -5088,7 +5090,8 @@ function resetCourtVoting(){
   // Clearing votes and restarting is enough; this deliberately never touches ghostVoteUsed, so
   // a ghost vote genuinely spent in an earlier, separate trial today is never disturbed.
   nom.votes = {};
-  nom.votes[nom.nominatorId] = true;
+  const forcedYes = courtForcedYesId(nom);
+  if(forcedYes) nom.votes[forcedYes] = true;
   nom.readyToConfirm = false;
   appOpenVoteWindow();
   saveGame();
