@@ -1007,7 +1007,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.11.19.3';
+const APP_BUILD = '2026.12.1.1';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -8895,7 +8895,7 @@ function confirmMayorRedirect(chosenId){
   // simply doesn't die either — the Mayor is still saved either way, only the target's own
   // death is conditional on their own protection. Soldier only protects while reliable.
   const chosenIsSoldierProtected = chosen.alive && chosen.character==='Soldier' && !isUnreliable(chosen);
-  const chosenIsMonkProtected = chosen.alive && hasMarker(chosen,'protected');
+  const chosenIsMonkProtected = chosen.alive && isMonkProtected(chosen);
   if(!chosen.alive){
     logAction(`Mayor's kill redirected to ${chosen.name}, who was already dead — nobody new died.`);
   } else if(chosenIsSoldierProtected || chosenIsMonkProtected){
@@ -8932,7 +8932,7 @@ function isFoolProtected(target){
 // (Monk, Tea Lady, etc.) already would have saved them regardless.
 function consumeFoolIfApplicable(target){
   if(!target || target.character!=='Fool') return false;
-  if(hasMarker(target,'protected')) return false;
+  if(isMonkProtected(target)) return false;
   if(isTeaLadyProtected(target)) return false;
   if(hasMarker(target,'innkeeper_safe')) return false;
   if(isFoolProtected(target)){
@@ -8942,8 +8942,17 @@ function consumeFoolIfApplicable(target){
   }
   return false;
 }
+// The Monk's "protected" marker only saves someone while the Monk's ability actually works:
+// a drunk or poisoned Monk protects nobody. Checked at the moment of the kill, so poison
+// applied to the Monk earlier the same night also cancels the protection.
+function isMonkProtected(target){
+  if(!target || !hasMarker(target,'protected')) return false;
+  const monks = game.players.filter(p=>p.character==='Monk');
+  if(!monks.length) return true; // marker placed by hand with no Monk on the board — respect it
+  return monks.some(m=>!isUnreliable(m));
+}
 function isProtectedFromDeath(target){
-  if(target && hasMarker(target,'protected')) return true;
+  if(isMonkProtected(target)) return true;
   if(target && target.character==='Sailor' && target.alive && !(target.isDrunk || hasMarker(target,'drunk_effect'))) return true;
   if(target && target.character==='Soldier' && target.alive && !isUnreliable(target)) return true;
   if(isTeaLadyProtected(target)) return true;
