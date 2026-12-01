@@ -1007,7 +1007,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.1.2';
+const APP_BUILD = '2026.12.1.3';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -6450,7 +6450,7 @@ function computeNightSteps(){
     const holders = game.players.filter(p=>p.character===step || (p.isDrunk && p.drunkCover===step));
     const info = CHAR_LOOKUP[step];
     if(holders.length>0){
-      return holders.some(holder=>{
+      const wakes = holder=>{
         if(hasActiveBoneCollectorGrant(holder)) return true;
         if(hasActiveBaristaTwiceGrant(holder)) return true;
         if(holder.swapSkipAtNight === game.nightNum) return false;
@@ -6494,7 +6494,14 @@ function computeNightSteps(){
         // and the new Fang Gu -- not a real turn, just the reveal.
         if(step==='Fang Gu' && game.fangGuConversion && game.fangGuConversion.fangGuId===holder.id && game.fangGuConversion.nightNum===game.nightNum) return true;
         return false;
-      });
+      };
+      if(holders.some(wakes)) return true;
+      // The real holder doesn't wake tonight (e.g. they're dead), but a Philosopher who borrowed
+      // this ability still does — judged by the same rules, as if she were that character.
+      const borrower = game.players.find(p=>p.extraAbilityChar===step);
+      if(borrower && wakes(Object.assign({}, borrower, {character:step, isDrunk:false, drunkCover:null,
+          markers:(borrower.markers||[]).filter(m=>m!=='ability_used')}))) return true;
+      return false;
     }
     if(game.players.some(p=>p.isDrunk && p.character!=='Lunatic' && p.drunkCover===step && p.alive)) return true;
     if(game.players.some(p=>{
