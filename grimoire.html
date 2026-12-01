@@ -313,6 +313,25 @@ bdi{unicode-bidi:isolate;}
 .warn-flag{position:absolute;top:-4px;left:-4px;width:20px;height:20px;border-radius:50%;background:var(--gold-bright);color:var(--ink);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:bold;cursor:pointer;}
 
 /* modal */
+.rc-modal{max-width:640px;padding:0;display:flex;flex-direction:column;height:92vh;max-height:92vh;overflow:hidden;}
+.rc-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px 10px;border-bottom:1px solid var(--line);}
+.rc-scroll{overflow-y:auto;padding:10px 12px 28px;flex:1;-webkit-overflow-scrolling:touch;}
+.rc-jump{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;position:sticky;top:-10px;background:var(--bg-panel);z-index:2;}
+.rc-chip{flex:none;border:1px solid var(--line);background:var(--bg-panel-2);color:var(--parchment);border-radius:16px;padding:6px 10px;font-size:13px;font-family:inherit;}
+.rc-chip.night{border-color:#4a5aa8;} .rc-chip.day{border-color:#b8902a;}
+.rc-seg{border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:var(--bg-panel-2);scroll-margin-top:52px;}
+.rc-seg.night{border-left:3px solid #4a5aa8;} .rc-seg.day{border-left:3px solid #b8902a;} .rc-seg.setup{border-left:3px solid var(--gold);}
+.rc-seg>summary{cursor:pointer;padding:12px 12px;font-size:16px;list-style:none;display:flex;align-items:center;gap:6px;}
+.rc-seg>summary::-webkit-details-marker{display:none;}
+.rc-seg>summary::after{content:'▸';margin-inline-start:auto;color:var(--mist);} .rc-seg[open]>summary::after{content:'▾';}
+.rc-now{font-size:11px;background:var(--gold);color:var(--ink);border-radius:10px;padding:1px 7px;}
+.rc-count{font-size:12px;}
+.rc-body{padding:0 12px 12px;font-size:14px;line-height:1.45;}
+.rc-sub{font-size:12px;color:var(--gold-bright);margin:12px 0 6px;letter-spacing:.02em;}
+.rc-row{display:flex;gap:8px;align-items:flex-start;padding:3px 0;} .rc-n{flex:none;min-width:20px;color:var(--mist);text-align:center;}
+.rc-small{font-size:12px;}
+.rc-msg{border-top:1px solid var(--line);padding:8px 0;} .rc-msg:first-of-type{border-top:0;}
+.rc-text{font-size:15px;margin-top:3px;white-space:normal;} .rc-ans{font-size:13px;margin-top:4px;color:#a9dcb9;}
 .modal-overlay{position:fixed;inset:0;background:rgba(5,4,10,0.75);display:flex;align-items:flex-end;justify-content:center;z-index:100;}
 @media(min-width:700px){.modal-overlay{align-items:center;}}
 .modal{background:var(--bg-panel);border:1px solid var(--gold);border-radius:8px 8px 0 0;padding:20px;width:100%;max-width:480px;max-height:85vh;overflow-y:auto;}
@@ -1020,7 +1039,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.1.4';
+const APP_BUILD = '2026.12.1.5';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -1551,6 +1570,15 @@ function charBoth(name){
   return `_${info.nameAr}_ (_${name}_)`;
 }
 function currentSegmentLabel(){ return game.subphase==='night' ? `Night ${game.nightNum}` : `Day ${game.dayNum}`; }
+// Game recap: a snapshot of everyone at the start of each night and day. Comparing one snapshot
+// with the next shows who died, who came back and whose character changed in between.
+function recapSnapshot(){
+  if(!game || game.phase!=='play') return;
+  game.recapSnaps = game.recapSnaps || {};
+  game.recapSnaps[currentSegmentLabel()] = { at: Date.now(), players: game.players.map(p=>({
+    id:p.id, name:p.name, char:p.character||null, drunk: p.isDrunk ? (p.drunkCover||null) : null,
+    alive: p.alive!==false, evil: !!(p.character && isEvil(p)) })) };
+}
 function logAction(text){
   if(!game.actionLog) game.actionLog = [];
   game.actionLog.push({segment: currentSegmentLabel(), text, id: 'log'+Date.now()+Math.random().toString(36).slice(2,7)});
@@ -2141,6 +2169,7 @@ function moreMenuHtml(){
   const item = (icon, label, hint, js, danger)=>`<button class="more-item ${danger?'danger':''}" onclick="${js}"><span class="mi-ic">${icon}</span><span><b>${label}</b><small>${hint}</small></span></button>`;
   const groups = [];
   if(inPlay) groups.push(['During the game', [
+    item('📜','Game recap','Everything so far, night by night and day by day', "moreMenuDo(openRecap)"),
     item('📖','Character sheet','Every character in this script', "moreMenuDo(openCharSheet)"),
     item('🌙','Night order','Who wakes, and in what order', "moreMenuDo(openNightOrder)"),
     item('🪑','Seating','Change where players sit', "moreMenuDo(()=>pageTurnTransition(()=>go('seating')))"),
@@ -3344,6 +3373,139 @@ function removePlayerName(pid){
   saveGame(); render();
 }
 
+/* ---------------- GAME RECAP ---------------- */
+// Everything that happened, night by night and day by day: deaths and character changes, every
+// message sent to a phone (with the player's answer), Courthouse nominations and votes, and the
+// Storyteller's own notes. Built from what the game already stores — nothing extra to fill in.
+function openRecap(){ ui.modal = {type:'recap'}; ui.recapOpen = null; render(); }
+function recapSegments(){
+  // Night 1, Day 1, Night 2, Day 2 … up to the night or day we are in now.
+  const list = [];
+  const lastNight = Math.max(1, game.nightNum||1);
+  const lastDay = game.subphase==='day' ? game.dayNum : lastNight-1;
+  for(let n=1;n<=lastNight;n++){
+    list.push({label:`Night ${n}`, ar:`ليلة ${n}`, kind:'night', num:n});
+    if(n<=lastDay) list.push({label:`Day ${n}`, ar:`يوم ${n}`, kind:'day', num:n});
+  }
+  return list;
+}
+function recapLiveState(){
+  return game.players.map(p=>({ id:p.id, name:p.name, char:p.character||null, drunk:p.isDrunk?(p.drunkCover||null):null,
+    alive:p.alive!==false, evil:!!(p.character && isEvil(p)) }));
+}
+function recapCharLabel(x){
+  if(!x || !x.char) return '—';
+  return x.drunk ? `Drunk (thinks ${x.drunk})` : x.char;
+}
+function recapCharColor(x){
+  if(!x || !x.char) return 'var(--mist)';
+  const t = TYPE_OF[x.char];
+  if(t==='traveller') return x.evil ? '#e0483f' : '#4caf6a';
+  return ({townsfolk:'#4a9fe0', outsider:'#7fc4f0', minion:'#e0943f', demon:'#e0483f'})[t] || 'var(--parchment)';
+}
+// What changed between the start of this segment and the start of the next one (or now).
+function recapDiff(a, b){
+  const out = [];
+  if(!a || !b) return out;
+  const before = Object.fromEntries(a.map(x=>[x.id,x]));
+  b.forEach(x=>{
+    const o = before[x.id];
+    if(!o) return;
+    if(o.alive && !x.alive) out.push({icon:'💀', html:`<b><bdi>${escapeHtml(x.name)}</bdi></b> died <span class="muted">(${escapeHtml(recapCharLabel(x))})</span>`});
+    if(!o.alive && x.alive) out.push({icon:'✨', html:`<b><bdi>${escapeHtml(x.name)}</bdi></b> came back to life`});
+    if(o.char!==x.char || o.drunk!==x.drunk){
+      out.push({icon:'🔄', html:`<b><bdi>${escapeHtml(x.name)}</bdi></b>: <span style="color:${recapCharColor(o)}">${escapeHtml(recapCharLabel(o))}</span> → <span style="color:${recapCharColor(x)}">${escapeHtml(recapCharLabel(x))}</span>`});
+    } else if(o.evil!==x.evil){
+      out.push({icon:'🔄', html:`<b><bdi>${escapeHtml(x.name)}</bdi></b> is now <b style="color:${x.evil?'#e0483f':'#4caf6a'}">${x.evil?'evil':'good'}</b>`});
+    }
+  });
+  return out;
+}
+// Notes are English sentences with Arabic names inside: isolate each Arabic run so the words stay in order.
+function recapBidi(text){
+  return escapeHtml(String(text||'')).replace(/[\u0600-\u06FF][\u0600-\u06FF\s]*[\u0600-\u06FF]|[\u0600-\u06FF]/g, m=>`<bdi>${m}</bdi>`);
+}
+function recapStripHeader(text){
+  // Phone messages start with "*ليلة 2*" / "*يوم 1*" — the recap already says which night or day.
+  return String(text||'').replace(/^\*[^*\n]{1,20}\*\s*\n?/, '').trim();
+}
+function recapMessages(arLabel){
+  const rows = [];
+  const inbox = game.appInbox || {};
+  Object.keys(inbox).forEach(pid=>{
+    const p = game.players.find(x=>x.id===pid);
+    Object.values(inbox[pid]||{}).forEach(m=>{
+      if(!m || m.label!==arLabel) return;
+      rows.push({at:m.at||0, p, m});
+    });
+  });
+  return rows.sort((x,y)=>x.at-y.at);
+}
+function recapSegmentHtml(seg, i, segs){
+  const snaps = game.recapSnaps || {};
+  const start = snaps[seg.label] ? snaps[seg.label].players : null;
+  const next = segs[i+1];
+  const end = next ? (snaps[next.label] ? snaps[next.label].players : null) : recapLiveState();
+  const parts = [];
+  const changes = recapDiff(start, end);
+  if(seg.kind==='day'){
+    const hist = (game.court && game.court.historyByDay && game.court.historyByDay[seg.num]) || [];
+    if(hist.length){
+      parts.push(`<div class="rc-sub">⚖️ Nominations</div>` + hist.map((h,k)=>`
+        <div class="rc-row"><span class="rc-n">${k+1}.</span><div><b><bdi>${escapeHtml(h.nominatorName||'?')}</bdi></b> nominated <b><bdi>${escapeHtml(h.nomineeName||'?')}</bdi></b>${h.isExile?' <span class="muted">(exile)</span>':''}
+        — <b style="color:${h.exceedsThreshold?'#e0483f':'var(--parchment)'}">${h.voteCount} vote${h.voteCount===1?'':'s'}</b> <span class="muted">(needed ${h.threshold})</span>
+        ${(h.voterNames||[]).length ? `<div class="muted rc-small">Voted: <bdi>${h.voterNames.map(escapeHtml).join('، ')}</bdi></div>` : ''}</div></div>`).join(''));
+    }
+    const execChar = game.executedByDay && game.executedByDay[seg.num];
+    if(execChar){
+      const startById = Object.fromEntries((start||[]).map(x=>[x.id,x]));
+      const who = (end||[]).find(x=>x.char===execChar && !x.alive && startById[x.id] && startById[x.id].alive);
+      parts.push(`<div class="rc-row"><span class="rc-n">🪓</span><div>Executed: <b><bdi>${who?escapeHtml(who.name):''}</bdi></b> <span class="muted">(${escapeHtml(execChar)})</span></div></div>`);
+    }
+  }
+  if(changes.length) parts.unshift(`<div class="rc-sub">${seg.kind==='night'?'Tonight':'Today'}: deaths &amp; changes</div>` + changes.map(c=>`<div class="rc-row"><span class="rc-n">${c.icon}</span><div>${c.html}</div></div>`).join(''));
+  const msgs = recapMessages(seg.ar);
+  if(msgs.length){
+    parts.push(`<div class="rc-sub">📱 Sent to players</div>` + msgs.map(({p,m})=>{
+      const name = p ? p.name : '?';
+      const ch = start && p ? start.find(x=>x.id===p.id) : null;
+      const isQ = m.kind==='question';
+      const ans = m.answeredNames && m.answeredNames.length ? m.answeredNames.join('، ') : null;
+      return `<div class="rc-msg"><div class="rc-to"><b><bdi>${escapeHtml(name)}</bdi></b>${ch&&ch.char?` <span style="color:${recapCharColor(ch)};font-size:12px;">${escapeHtml(recapCharLabel(ch))}</span>`:''}${isQ?' <span class="muted rc-small">asked</span>':''}</div>
+        <div class="rc-text" dir="rtl">${escapeHtmlBr(recapStripHeader(m.text))}</div>
+        ${isQ ? `<div class="rc-ans">${ans ? `↩️ Answered: <b dir="auto">${escapeHtml(ans)}</b>` : '<span class="muted">No answer</span>'}</div>` : ''}</div>`;
+    }).join(''));
+  }
+  const notes = (game.actionLog||[]).filter(e=>e.segment===seg.label && !/^📱/.test(e.text||''));
+  if(notes.length) parts.push(`<div class="rc-sub">📝 Storyteller notes</div>` + notes.map(e=>`<div class="rc-row"><span class="rc-n">•</span><div>${recapBidi(e.text)}</div></div>`).join(''));
+  if(!parts.length) parts.push(`<div class="muted rc-small" style="padding:4px 0;">Nothing recorded.</div>`);
+  const isCur = seg.label===currentSegmentLabel();
+  const open = ui.recapOpen ? ui.recapOpen===seg.label : isCur;
+  return `<details class="rc-seg ${seg.kind}" id="rc-${seg.label.replace(' ','-')}" ${open?'open':''}>
+    <summary><span class="rc-ic">${seg.kind==='night'?'🌙':'☀️'}</span> <b>${seg.label}</b>${isCur?' <span class="rc-now">now</span>':''}<span class="rc-count">${changes.filter(c=>c.icon==='💀').length?'💀'.repeat(changes.filter(c=>c.icon==='💀').length):''}</span></summary>
+    <div class="rc-body">${parts.join('')}</div></details>`;
+}
+function recapJump(label){
+  ui.recapOpen = label;
+  const el = document.getElementById('rc-'+label.replace(' ','-'));
+  if(el){ el.open = true; el.scrollIntoView({behavior:'smooth', block:'start'}); }
+}
+function recapHtml(){
+  const segs = recapSegments();
+  const startSnap = (game.recapSnaps||{})['Night 1'];
+  const startPlayers = startSnap ? startSnap.players : game.players.map(p=>({id:p.id,name:p.name,char:p.originalCharacter||p.character,drunk:(p.originalIsDrunk?p.originalDrunkCover:null),alive:true,evil:!!(p.character&&isEvil(p))}));
+  const order = seatedPlayers().map(p=>p.id);
+  const sorted = startPlayers.slice().sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));
+  const bluffs = (game.bluffs||[]).filter(Boolean);
+  const setup = `<details class="rc-seg setup"><summary><span class="rc-ic">🎭</span> <b>Starting characters</b></summary><div class="rc-body">
+    ${sorted.map((x,k)=>`<div class="rc-row"><span class="rc-n">${k+1}.</span><div><b><bdi>${escapeHtml(x.name)}</bdi></b> — <span style="color:${recapCharColor(x)}">${escapeHtml(recapCharLabel(x))}</span></div></div>`).join('')}
+    ${bluffs.length?`<div class="muted rc-small" style="margin-top:6px;">Demon bluffs: ${bluffs.map(escapeHtml).join(', ')}</div>`:''}
+    ${!startSnap?`<div class="muted rc-small" style="margin-top:6px;">This game started before the recap existed, so deaths and changes before now may be missing.</div>`:''}
+  </div></details>`;
+  return `<div class="rc-jump">${segs.map(sg=>`<button class="rc-chip ${sg.kind}" onclick="recapJump('${sg.label}')">${sg.kind==='night'?'🌙':'☀️'} ${sg.kind==='night'?'N':'D'}${sg.num}</button>`).join('')}</div>
+    ${setup}${segs.map((sg,i)=>recapSegmentHtml(sg,i,segs)).join('')}`;
+}
+
 /* ---------------- TOKEN SETUP ---------------- */
 function actionLogPanelHtml(){
   const log = game.actionLog || [];
@@ -4517,6 +4679,7 @@ function startFirstNight(){
 function beginGame(after){
   game.phase='play'; game.subphase='night'; game.nightNum=1;   // no night sound on the first night
   game.gameStartedAt = Date.now(); game.phaseStartedAt = game.gameStartedAt; game.gameEndedAt = null;
+  game.recapSnaps = {};
   assignRedHerring();
   assignLunaticFakeDemon();
   game.players.forEach(p=>{
@@ -4524,6 +4687,7 @@ function beginGame(after){
     p.originalIsDrunk = p.isDrunk;
     p.originalDrunkCover = p.drunkCover;
   });
+  recapSnapshot();
   saveGame(); pageTurnTransition(()=>{ go('play'); if(typeof after==='function') after(); });
 }
 function assignLunaticFakeDemon(){
@@ -5527,7 +5691,7 @@ function mobilePlayHtml(){
     body = `
       <div class="m-inline">${winButtonsHtml()}</div>
       ${funMeterHtml()}${boardSideStatsHtml()}
-      <button class="ghost small" onclick="openTranscript()" style="width:100%;margin-bottom:12px;">📜 Transcript</button>
+      <button class="primary" onclick="openRecap()" style="width:100%;margin-bottom:12px;">📜 Game recap</button>
       ${translationWidgetHtml()}
       <div class="panel"><h3 style="margin-top:0;">End-of-night summary</h3><div class="hr"></div>${summaryHtml()}</div>`;
   } else {
@@ -5580,7 +5744,7 @@ screens['play'] = () => {
         ${svVoteFlagOverlayHtml()}
         ${seatedPlayers().map(p=>tokenHtml(p)).join('')}
       </div>
-      <div class="board-side-panel board-side-panel-right">${funMeterHtml()}${boardSideStatsHtml()}<button class="ghost small" onclick="openTranscript()" style="width:100%;">📜 Transcript</button></div>
+      <div class="board-side-panel board-side-panel-right">${funMeterHtml()}${boardSideStatsHtml()}<button class="ghost small" onclick="openRecap()" style="width:100%;">📜 Game recap</button></div>
     </div>
 
     ${game.subphase==='night' ? nightChecklistHtml() : dayPhaseHtml()}
@@ -5908,6 +6072,20 @@ function renderModal(){
           </div>
           <div class="hr"></div>
           ${charSheetListHtml()}
+        </div>
+      </div>
+    `;
+    return;
+  }
+  if(ui.modal.type==='recap'){
+    host.innerHTML = `
+      <div class="modal-overlay rc-overlay" onclick="if(event.target===this) closeModal();">
+        <div class="modal rc-modal">
+          <div class="rc-head">
+            <h3 style="margin:0;">📜 Game recap</h3>
+            <button class="ghost small" onclick="closeModal()">Close</button>
+          </div>
+          <div class="rc-scroll">${recapHtml()}</div>
         </div>
       </div>
     `;
@@ -10675,10 +10853,8 @@ function currentActiveDayCardHtml(){
     if(juggler) slots.push({done: !!(ui.collapsedNightCards && ui.collapsedNightCards['Juggler-guesses-done'])});
   }
   if(game.script==='sv'){
-    const savant = game.players.find(p=>p.character==='Savant' && p.alive);
-    if(savant) slots.push({done: !!(ui.collapsedNightCards && ui.collapsedNightCards[`Savant-${game.dayNum}-done`])});
-    const artist = findArtistActor();
-    if(artist) slots.push({done: hasMarker(artist,'ability_used') || artist.artistSkippedAtDay===game.dayNum});
+    savantActors().forEach(sv=>slots.push({done: !!(ui.collapsedNightCards && ui.collapsedNightCards[savantDoneKey(sv)])}));
+    artistActors().forEach(a=>slots.push({done: artistUsed(a) || a.artistSkippedAtDay===game.dayNum}));
   }
   const reactiveTargets = game.players.filter(p=>(p.character==='Sage' || p.character==='Moonchild') && p.reactiveCardActive);
   reactiveTargets.forEach(()=>slots.push({done:false}));
@@ -10695,13 +10871,13 @@ function currentActiveDayCardHtml(){
     }
   }
   if(game.script==='sv'){
-    const savant = game.players.find(p=>p.character==='Savant' && p.alive);
-    if(savant){
-      const k = `Savant-${game.dayNum}-done`;
-      if(!(ui.collapsedNightCards && ui.collapsedNightCards[k])) return wrapDuplicatedCard(k, progressBadge + svSavantHtml(false));
+    for(const sv of savantActors()){
+      const k = savantDoneKey(sv);
+      if(!(ui.collapsedNightCards && ui.collapsedNightCards[k])) return wrapDuplicatedCard(k, progressBadge + svSavantCardHtml(sv, false));
     }
-    const artist = findArtistActor();
-    if(artist && !hasMarker(artist,'ability_used') && artist.artistSkippedAtDay !== game.dayNum) return wrapDuplicatedCard('Artist', progressBadge + svArtistHtml(false));
+    for(const a of artistActors()){
+      if(!artistUsed(a) && a.artistSkippedAtDay !== game.dayNum) return wrapDuplicatedCard('Artist-'+a.id, progressBadge + svArtistCardHtml(a, false));
+    }
   }
   if(reactiveTargets.length>0) return wrapDuplicatedCard(`reactive-${reactiveTargets[0].id}`, progressBadge + reactiveDeadCardsHtml(false));
   return wrapDuplicatedCard('Execution-'+game.dayNum, progressBadge + executionCardHtml(true));
@@ -10861,6 +11037,9 @@ function markArtistUsed(artistId, k, round){
     // once-per-game lock and must stay meaning "has genuinely used her one real activation".
     artist.artistRound2Used = true;
     artist.artistRound2UsedAtDay = game.dayNum;
+  } else if(artist.character!=='Artist'){
+    artist.borrowedArtistUsed = true;   // Philosopher-Artist: her own marker already means "Philosopher used"
+    artist.artistUsedAtDay = game.dayNum;
   } else {
     artist.markers = artist.markers || [];
     if(!artist.markers.includes('ability_used')) artist.markers.push('ability_used');
@@ -10926,6 +11105,30 @@ function markReactiveCardHandled(pid){
 // who borrowed the ability via her once-per-game power. Day abilities like Artist aren't
 // covered by the night-step borrowed-ability machinery (that's built for night steps only),
 // so this needs its own explicit check.
+// Philosopher who chose this (day) character: she has its ability while she lives. Uses her
+// recorded choice rather than extraAbilityChar so a poisoned/drunk Philosopher still gets the
+// card (her ability just malfunctions, like any drunk or poisoned player's).
+function philosopherBorrowing(charName){
+  return game.players.find(p=>p.character==='Philosopher' && p.alive && game.philosopherChosenChar===charName) || null;
+}
+// Everyone acting as Savant today: the real Savant (alive, or revived by the Bone Collector) and
+// a Philosopher who borrowed the ability. Both visit the Storyteller and get their own statements.
+function savantActors(){
+  const list = game.players.filter(p=>p.character==='Savant' && (p.alive || hasActiveBoneCollectorGrant(p)));
+  const ph = philosopherBorrowing('Savant');
+  if(ph && !list.includes(ph)) list.push(ph);
+  return list;
+}
+// Everyone acting as Artist: the real Artist and/or a Philosopher who borrowed it.
+function artistActors(){
+  const list = game.players.filter(p=>p.character==='Artist' && (p.alive || hasActiveBoneCollectorGrant(p)));
+  const ph = philosopherBorrowing('Artist');
+  if(ph && !list.includes(ph)) list.push(ph);
+  return list;
+}
+// The real Artist's one use is the shared 'ability_used' marker. A Philosopher already carries
+// that marker from her own ability, so her borrowed Artist use is tracked separately.
+function artistUsed(a){ return a.character==='Artist' ? hasMarker(a,'ability_used') : !!a.borrowedArtistUsed; }
 function findArtistActor(){
   const realArtist = game.players.find(p=>p.character==='Artist' && (p.alive || hasActiveBoneCollectorGrant(p)));
   if(realArtist) return realArtist;
@@ -10933,7 +11136,10 @@ function findArtistActor(){
   return philosopherArtist || null;
 }
 function svArtistHtml(isLastCard){
-  const artist = findArtistActor();
+  const list = artistActors();
+  return list.map((a,i)=>svArtistCardHtml(a, isLastCard && i===list.length-1)).join('');
+}
+function svArtistCardHtml(artist, isLastCard){
   if(!artist) return '';
   let html = artistRoundHtml(artist, 1, isLastCard);
   if(hasActiveBaristaTwiceGrant(artist)){
@@ -10943,12 +11149,14 @@ function svArtistHtml(isLastCard){
 }
 function artistRoundHtml(artist, round, isLastCard){
   const isRound2 = round===2;
-  const k = isRound2 ? 'Artist-round2-done' : 'Artist-done';
+  const k = (isRound2 ? 'Artist-round2-done-' : 'Artist-done-') + artist.id;
+  const viaPhil = artist.character!=='Artist';
   const skippedToday = isRound2 ? artist.artistRound2SkippedAtDay===game.dayNum : artist.artistSkippedAtDay===game.dayNum;
   const collapsed = skippedToday || !!(ui.collapsedNightCards && ui.collapsedNightCards[k]);
-  const isUsed = isRound2 ? !!artist.artistRound2Used : hasMarker(artist,'ability_used');
+  const isUsed = isRound2 ? !!artist.artistRound2Used : artistUsed(artist);
   const usedAtDay = isRound2 ? artist.artistRound2UsedAtDay : artist.artistUsedAtDay;
   const roundLabel = isRound2 ? ' (2nd activation — Barista)' : '';
+  const roleLabel = viaPhil ? 'Artist (via Philosopher)' : 'Artist';
   const statusIconsHtml = (!isRound2 && (artist.markers||[]).length) ? `<span style="margin-left:8px;">${(artist.markers||[]).map(mid=>{const m=markerById(mid); return m?`<span title="${m.label}" style="margin-right:3px;">${m.iconSvg || m.icon}</span>`:'';}).join('')}</span>` : '';
   const deadIconHtml = (!isRound2 && !artist.alive) ? `<span style="font-size:15px;margin-left:6px;" title="Dead">💀</span>` : '';
   if(collapsed){
@@ -10956,7 +11164,7 @@ function artistRoundHtml(artist, round, isLastCard){
       <div class="panel" style="cursor:pointer;padding:10px 14px;" onclick="${skippedToday ? `unskipArtistToday('${artist.id}',${round})` : `toggleDayCardCollapse('${k}')`}">
         <div class="row" style="align-items:center;gap:8px;">
           <div class="checkbox ${skippedToday?'':'checked'}">${skippedToday?'':'✓'}</div>
-          <b>${escapeHtml(artist.name)} — Artist${roundLabel}</b>
+          <b>${escapeHtml(artist.name)} — ${roleLabel}${roundLabel}</b>
           ${skippedToday ? `<span class="muted" style="font-size:11px;">(skipped today)</span>` : ''}
           ${deadIconHtml}${statusIconsHtml}
         </div>
@@ -10968,7 +11176,7 @@ function artistRoundHtml(artist, round, isLastCard){
     <div class="panel">
       <div class="row between">
         <div style="display:flex;align-items:center;gap:8px;">
-          <h3 style="margin:0;"><bdi>${escapeHtml(artist.name)}</bdi> — Artist${roundLabel}</h3>
+          <h3 style="margin:0;"><bdi>${escapeHtml(artist.name)}</bdi> — ${roleLabel}${roundLabel}</h3>
           ${deadIconHtml}${statusIconsHtml}
         </div>
       </div>
@@ -10977,16 +11185,16 @@ function artistRoundHtml(artist, round, isLastCard){
         : `
           <p class="muted" style="margin-top:-4px;">Once per game, by day, they may privately ask you a yes/no question. Click Continue below once they've used it.</p>
           <div class="muted" style="font-size:10px;">To ${escapeHtml(artist.name)}</div>
-          ${msgBoxWithButtons(`<div class="msg-box" id="artist-msg-box-${round}" contenteditable="true" dir="auto">${escapeHtmlBr(withHeader('بإمكانك سؤالي أي سؤال تكون اجابته بنعم أو لا, مرة واحدة فقط أثناء النهار, إذا أردت الاحتفاظ بالسؤال ليوم أخر رد بكلمة لا.'))}</div>`, `copyText(document.getElementById('artist-msg-box-${round}').innerText, this)`, artist ? (appChoiceSpec('Artist', artist) ? `appAskChoiceFromBox('Artist', '${artist.id}', this)` : `sendToPlayerText('${artist.id}', document.getElementById('artist-msg-box-${round}').innerText, this)`) : null)}
+          ${msgBoxWithButtons(`<div class="msg-box" id="artist-msg-box-${artist.id}-${round}" contenteditable="true" dir="auto">${escapeHtmlBr(withHeader('بإمكانك سؤالي أي سؤال تكون اجابته بنعم أو لا, مرة واحدة فقط أثناء النهار, إذا أردت الاحتفاظ بالسؤال ليوم أخر رد بكلمة لا.'))}</div>`, `copyText(document.getElementById('artist-msg-box-${artist.id}-${round}').innerText, this)`, artist ? (appChoiceSpec('Artist', artist) ? `appAskChoiceFromBox('Artist', '${artist.id}', this)` : `sendToPlayerText('${artist.id}', document.getElementById('artist-msg-box-${artist.id}-${round}').innerText, this)`) : null)}
           ${(()=>{ appCurrentActor = artist; return appPhoneAskStripHtml('Artist'); })()}
           <div class="eyebrow" style="margin-top:12px;">Send your answer</div>
           <div class="muted" style="font-size:10px;">To ${escapeHtml(artist.name)}</div>
           <div class="row" style="gap:10px;align-items:flex-start;">
             <div style="flex:1;">
-              ${msgBoxWithButtons(`<div class="msg-box" id="artist-yes-box-${round}" dir="auto">نعم</div>`, `copyText(document.getElementById('artist-yes-box-${round}').innerText, this)`, artist ? `sendToPlayerText('${artist.id}', document.getElementById('artist-yes-box-${round}').innerText, this)` : null)}
+              ${msgBoxWithButtons(`<div class="msg-box" id="artist-yes-box-${artist.id}-${round}" dir="auto">نعم</div>`, `copyText(document.getElementById('artist-yes-box-${artist.id}-${round}').innerText, this)`, artist ? `sendToPlayerText('${artist.id}', document.getElementById('artist-yes-box-${artist.id}-${round}').innerText, this)` : null)}
             </div>
             <div style="flex:1;">
-              ${msgBoxWithButtons(`<div class="msg-box" id="artist-no-box-${round}" dir="auto">لا</div>`, `copyText(document.getElementById('artist-no-box-${round}').innerText, this)`, artist ? `sendToPlayerText('${artist.id}', document.getElementById('artist-no-box-${round}').innerText, this)` : null)}
+              ${msgBoxWithButtons(`<div class="msg-box" id="artist-no-box-${artist.id}-${round}" dir="auto">لا</div>`, `copyText(document.getElementById('artist-no-box-${artist.id}-${round}').innerText, this)`, artist ? `sendToPlayerText('${artist.id}', document.getElementById('artist-no-box-${artist.id}-${round}').innerText, this)` : null)}
             </div>
           </div>
           ${cardFooterButtonsHtml(`markArtistUsed('${artist.id}','${k}',${round})`, `skipArtistToday('${artist.id}',${round})`, 'Skip for now — ask again another day', isLastCard)}
@@ -10995,12 +11203,24 @@ function artistRoundHtml(artist, round, isLastCard){
   `;
 }
 function svSavantHtml(isLastCard){
+  const list = savantActors();
+  return list.map((sv,i)=>svSavantCardHtml(sv, isLastCard && i===list.length-1)).join('');
+}
+// Each Savant's statements live under their own key: the real Savant keeps the original
+// `${day}` key (older saved games still read correctly); a Philosopher-Savant gets `${day}-${id}`.
+function savantStoreKey(sv){ return (sv && sv.character==='Savant') ? String(game.dayNum) : `${game.dayNum}-${sv.id}`; }
+function savantDoneKey(sv){ return (sv && sv.character==='Savant') ? `Savant-${game.dayNum}-done` : `Savant-${game.dayNum}-${sv.id}-done`; }
+function savantById(pid){ return savantActors().find(p=>p.id===pid) || game.players.find(p=>p.id===pid) || null; }
+function svSavantCardHtml(savant, isLastCard){
   // Includes a dead Savant with an active Bone Collector grant — same reasoning as Artist:
   // her ability is a day ability, so reviving her should surface this real day card, not get
   // wrongly injected into the night order (which has no card for her at all).
-  const savant = game.players.find(p=>p.character==='Savant' && (p.alive || hasActiveBoneCollectorGrant(p)));
   if(!savant) return '';
-  const k = `Savant-${game.dayNum}-done`;
+  const pid = savant.id;
+  const viaPhil = savant.character!=='Savant';
+  const roleLabel = viaPhil ? 'Savant (via Philosopher)' : 'Savant';
+  const sk = savantStoreKey(savant);
+  const k = savantDoneKey(savant);
   const collapsed = !!(ui.collapsedNightCards && ui.collapsedNightCards[k]);
   const statusIconsHtml = (savant.markers||[]).length ? `<span style="margin-left:8px;">${(savant.markers||[]).map(mid=>{const m=markerById(mid); return m?`<span title="${m.label}" style="margin-right:3px;">${m.iconSvg || m.icon}</span>`:'';}).join('')}</span>` : '';
   const deadIconHtml = !savant.alive ? `<span style="font-size:15px;margin-left:6px;" title="Dead">💀</span>` : '';
@@ -11009,14 +11229,14 @@ function svSavantHtml(isLastCard){
       <div class="panel" style="cursor:pointer;padding:10px 14px;" onclick="toggleDayCardCollapse('${k}')">
         <div class="row" style="align-items:center;gap:8px;">
           <div class="checkbox checked">✓</div>
-          <b>${escapeHtml(savant.name)} — Savant</b>
+          <b>${escapeHtml(savant.name)} — ${roleLabel}</b>
           ${deadIconHtml}${statusIconsHtml}
         </div>
       </div>
     `;
   }
   const unreliable = isUnreliable(savant);
-  const saved = game.savantStatements[game.dayNum];
+  const saved = game.savantStatements[sk];
   let trueText, falseText;
   if(unreliable){
     trueText = saved && saved.trueText!==undefined ? saved.trueText : '';
@@ -11024,31 +11244,33 @@ function svSavantHtml(isLastCard){
   } else if(saved){
     trueText = saved.trueText; falseText = saved.falseText;
   } else {
-    const stmts = generateSavantStatements();
-    game.savantStatements[game.dayNum] = stmts;
+    const stmts = generateSavantStatements(savant);
+    game.savantStatements[sk] = stmts;
     saveGame();
     trueText = stmts.trueText; falseText = stmts.falseText;
   }
+  const b1 = `savant-box-1-${pid}`, b2 = `savant-box-2-${pid}`;
   return `
     <div class="panel">
-      <h3 style="margin:0;">Savant — today's two statements</h3>
+      <h3 style="margin:0;"><bdi>${escapeHtml(savant.name)}</bdi> — ${roleLabel}: today's two statements</h3>
+      ${viaPhil ? `<span class="warn-pill" style="background:var(--gold);color:var(--ink);">🧠 Philosopher's extra role</span>` : ''}
       ${deadIconHtml}${statusIconsHtml ? `<div style="margin-top:4px;">${statusIconsHtml}</div>` : ''}
       ${unreliable ? `<p class="muted" style="color:var(--warn);">Ability malfunctioning — no guaranteed true/false split. Write both freely.</p>` : ''}
       <div class="muted" style="font-size:10px;margin-top:6px;">To ${escapeHtml(savant.name)}</div>
       <div class="eyebrow" style="margin-top:2px;">Statement 1 <span class="muted" style="text-transform:none;letter-spacing:0;">— ${unreliable ? 'your choice' : 'the true one'} (only you see this note)</span></div>
-      <div class="msg-box" id="savant-box-1" dir="auto" contenteditable="true" oninput="storeSavantStatement('trueText', this.innerText)">${escapeHtmlBr(trueText)}</div>
-      ${savantSuggestionChipsHtml('trueText')}
-      <button class="ghost small" style="margin-top:4px;" onclick="translateBoxToArabic('savant-box-1', 'trueText', this)">🌐 Translate to Arabic</button>
+      <div class="msg-box" id="${b1}" dir="auto" contenteditable="true" oninput="storeSavantStatement('trueText', this.innerText, '${pid}')">${escapeHtmlBr(trueText)}</div>
+      ${savantSuggestionChipsHtml('trueText', savant)}
+      <button class="ghost small" style="margin-top:4px;" onclick="translateBoxToArabic('${b1}', 'trueText', this, '${pid}')">🌐 Translate to Arabic</button>
       <div class="eyebrow" style="margin-top:10px;">Statement 2 <span class="muted" style="text-transform:none;letter-spacing:0;">— ${unreliable ? 'your choice' : 'the false one'}</span></div>
-      <div class="msg-box" id="savant-box-2" dir="auto" contenteditable="true" oninput="storeSavantStatement('falseText', this.innerText)">${escapeHtmlBr(falseText)}</div>
-      ${savantSuggestionChipsHtml('falseText')}
-      <button class="ghost small" style="margin-top:4px;" onclick="translateBoxToArabic('savant-box-2', 'falseText', this)">🌐 Translate to Arabic</button>
-      <div class="row" style="margin-top:8px;">
-        <button class="ghost small" onclick="copySavantStatements(this)" title="Copy both">📋</button>
-        <button class="ghost small" onclick="sendSavantWA(this)" title="Send to this player's phone">${SEND_ICON}</button>
-        <button class="ghost small" onclick="clearSavantStatements()">Clear &amp; write my own</button>
-        <button class="ghost small" onclick="swapSavantStatements()" title="Swap the two boxes, so the true statement is not always the first one the Savant reads">⇅ Swap order</button>
-        <button class="ghost small" onclick="newSavantSuggestions()" title="Show a different set of suggestions">🎲 New suggestions</button>
+      <div class="msg-box" id="${b2}" dir="auto" contenteditable="true" oninput="storeSavantStatement('falseText', this.innerText, '${pid}')">${escapeHtmlBr(falseText)}</div>
+      ${savantSuggestionChipsHtml('falseText', savant)}
+      <button class="ghost small" style="margin-top:4px;" onclick="translateBoxToArabic('${b2}', 'falseText', this, '${pid}')">🌐 Translate to Arabic</button>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px;">
+        <button class="ghost small" onclick="copySavantStatements(this, '${pid}')" title="Copy both">📋</button>
+        <button class="ghost small" onclick="sendSavantWA(this, '${pid}')" title="Send to this player's phone">${SEND_ICON}</button>
+        <button class="ghost small" onclick="clearSavantStatements('${pid}')">Clear &amp; write my own</button>
+        <button class="ghost small" onclick="swapSavantStatements('${pid}')" title="Swap the two boxes, so the true statement is not always the first one the Savant reads">⇅ Swap order</button>
+        <button class="ghost small" onclick="newSavantSuggestions('${pid}')" title="Show a different set of suggestions">🎲 New suggestions</button>
       </div>
       ${cardFooterButtonsHtml(`toggleDayCardCollapse('${k}')`, null, null, isLastCard)}
     </div>
@@ -11056,10 +11278,10 @@ function svSavantHtml(isLastCard){
 }
 // Ready-made statements built from the real game: a list of true ones and a list of false ones.
 // Tapping a chip fills that box; the box stays editable, and typing your own still works.
-function buildSavantSuggestions(){
+function buildSavantSuggestions(savant){
   const ps = game.players.filter(p=>p.character);
   const alive = ps.filter(p=>p.alive);
-  const savant = ps.find(p=>p.character==='Savant');
+  savant = savant || ps.find(p=>p.character==='Savant');
   const others = shuffle(alive.filter(p=>!savant || p.id!==savant.id));
   const typeOf = p=>TYPE_OF[p.character];
   const realChar = p=>p.character;
@@ -11093,47 +11315,50 @@ function buildSavantSuggestions(){
   F.push(`عدد الأشرار الأحياء الآن هو ${Math.max(0, evilAlive + (evilAlive<=1 || Math.random()<0.5 ? 1 : -1))}.`);
   return {trueText: T, falseText: F};
 }
-function savantSuggestions(){
+function savantSuggestions(sv){
   ui.savantSug = ui.savantSug || {};
-  if(!ui.savantSug[game.dayNum]) ui.savantSug[game.dayNum] = buildSavantSuggestions();
-  return ui.savantSug[game.dayNum];
+  const key = sv ? savantStoreKey(sv) : String(game.dayNum);
+  if(!ui.savantSug[key]) ui.savantSug[key] = buildSavantSuggestions(sv);
+  return ui.savantSug[key];
 }
-function savantSuggestionChipsHtml(field){
-  const st = game.savantStatements[game.dayNum] || {};
+function savantSuggestionChipsHtml(field, sv){
+  const st = game.savantStatements[savantStoreKey(sv)] || {};
   const which = st.swapped ? (field==='trueText' ? 'falseText' : 'trueText') : field;   // after a swap the true list follows the true box
-  const list = savantSuggestions()[which] || [];
+  const list = savantSuggestions(sv)[which] || [];
   if(!list.length) return '';
-  return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px;" dir="rtl">${list.map((t,i)=>`<button class="ghost small" style="font-size:12px;padding:4px 9px;text-align:start;border-color:${which==='trueText'?'#4caf6a':'#c9394a'};" onclick="applySavantSuggestion('${field}','${which}',${i})">${escapeHtml(t)}</button>`).join('')}</div>`;
+  return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px;" dir="rtl">${list.map((t,i)=>`<button class="ghost small" style="font-size:12px;padding:4px 9px;text-align:start;border-color:${which==='trueText'?'#4caf6a':'#c9394a'};" onclick="applySavantSuggestion('${field}','${which}',${i},'${sv.id}')">${escapeHtml(t)}</button>`).join('')}</div>`;
 }
-function applySavantSuggestion(field, which, i){
-  const text = (savantSuggestions()[which] || [])[i];
+function applySavantSuggestion(field, which, i, pid){
+  const sv = savantById(pid);
+  const text = (savantSuggestions(sv)[which] || [])[i];
   if(text===undefined) return;
-  storeSavantStatement(field, text);
+  storeSavantStatement(field, text, pid);
   refreshPlay();
 }
-function newSavantSuggestions(){ ui.savantSug = ui.savantSug || {}; delete ui.savantSug[game.dayNum]; refreshPlay(); }
-function swapSavantStatements(){
-  const st = game.savantStatements[game.dayNum] = game.savantStatements[game.dayNum] || generateSavantStatements();
+function newSavantSuggestions(pid){ ui.savantSug = ui.savantSug || {}; const sv = savantById(pid); delete ui.savantSug[sv ? savantStoreKey(sv) : String(game.dayNum)]; refreshPlay(); }
+function swapSavantStatements(pid){
+  const sv = savantById(pid); const sk = sv ? savantStoreKey(sv) : String(game.dayNum);
+  const st = game.savantStatements[sk] = game.savantStatements[sk] || generateSavantStatements(sv);
   const a = st.trueText; st.trueText = st.falseText; st.falseText = a;
   st.swapped = !st.swapped;
   saveGame(); refreshPlay();
 }
-function copySavantStatements(btn){
-  const b1 = document.getElementById('savant-box-1');
-  const b2 = document.getElementById('savant-box-2');
+function copySavantStatements(btn, pid){
+  const b1 = document.getElementById('savant-box-1-'+pid);
+  const b2 = document.getElementById('savant-box-2-'+pid);
   const text = withHeader(`المعلومة الأولى: ${b1 ? b1.innerText : ''}\n\n\nالمعلومة الثانية: ${b2 ? b2.innerText : ''}`);
   copyText(text, btn);
 }
-function sendSavantWA(btn){
-  const savant = game.players.find(p=>p.character==='Savant');
+function sendSavantWA(btn, pid){
+  const savant = savantById(pid);
   if(!savant) return;
-  const b1 = document.getElementById('savant-box-1');
-  const b2 = document.getElementById('savant-box-2');
+  const b1 = document.getElementById('savant-box-1-'+pid);
+  const b2 = document.getElementById('savant-box-2-'+pid);
   const text = withHeader(`المعلومة الأولى: ${b1 ? b1.innerText : ''}\n\n\nالمعلومة الثانية: ${b2 ? b2.innerText : ''}`);
   sendToPlayerText(savant.id, text, btn, 'day');
 }
-function generateSavantStatements(){
-  const alivePlayers = game.players.filter(p=>p.alive && p.character);
+function generateSavantStatements(sv){
+  const alivePlayers = game.players.filter(p=>p.alive && p.character && (!sv || p.id!==sv.id));
   const randomP = shuffle(alivePlayers)[0];
   const trueText = randomP ? `${randomP.name} من فريق ${isEvil(randomP)?'الأشرار':'الأخيار'}.` : '';
   const outsiderCount = game.players.filter(p=>p.character && TYPE_OF[p.character]==='outsider').length;
@@ -11141,7 +11366,7 @@ function generateSavantStatements(){
   const falseText = `يوجد ${Math.max(0,wrongCount)} من الغرباء (Outsiders) في اللعبة.`;
   return {trueText, falseText};
 }
-async function translateBoxToArabic(boxId, field, btn){
+async function translateBoxToArabic(boxId, field, btn, pid){
   const box = document.getElementById(boxId);
   if(!box) return;
   const text = box.innerText.trim();
@@ -11155,7 +11380,7 @@ async function translateBoxToArabic(boxId, field, btn){
     const translated = data && data.responseData && data.responseData.translatedText;
     if(translated){
       box.innerText = translated;
-      if(field) storeSavantStatement(field, translated);
+      if(field) storeSavantStatement(field, translated, pid);
     } else {
       showInfo('Translation failed — try again, or type it manually.');
     }
@@ -11165,13 +11390,15 @@ async function translateBoxToArabic(boxId, field, btn){
   btn.textContent = oldLabel;
   btn.disabled = false;
 }
-function storeSavantStatement(field, text){
-  game.savantStatements[game.dayNum] = game.savantStatements[game.dayNum] || generateSavantStatements();
-  game.savantStatements[game.dayNum][field] = text;
+function storeSavantStatement(field, text, pid){
+  const sv = pid ? savantById(pid) : null; const sk = sv ? savantStoreKey(sv) : String(game.dayNum);
+  game.savantStatements[sk] = game.savantStatements[sk] || generateSavantStatements(sv);
+  game.savantStatements[sk][field] = text;
   saveGame();
 }
-function clearSavantStatements(){
-  game.savantStatements[game.dayNum] = {trueText:'', falseText:''};
+function clearSavantStatements(pid){
+  const sv = pid ? savantById(pid) : null;
+  game.savantStatements[sv ? savantStoreKey(sv) : String(game.dayNum)] = {trueText:'', falseText:''};
   saveGame();
   refreshPlay();
 }
@@ -11271,6 +11498,7 @@ function advanceToDay(){
   clearAlerts('reply');   // answers from the phase that just ended are no longer news
   game.totalAdvanceClicks = (game.totalAdvanceClicks||0) + 1;
   game.subphase='day'; game.dayNum+=1; game.dayHasDeath=false; appFx('day'); game.phaseStartedAt = Date.now();
+  recapSnapshot();
   game.diedFromResolutionTodayIds = [];
   game.execAnnouncementText = '';
   game.butcherExecAnnouncementText = '';
@@ -11346,7 +11574,7 @@ function advanceToNight(){
       }
     }
   }
-  game.subphase='night'; game.nightNum+=1; appFx('night'); game.phaseStartedAt = Date.now(); resolvePukkaOvernight();
+  game.subphase='night'; game.nightNum+=1; appFx('night'); game.phaseStartedAt = Date.now(); recapSnapshot(); resolvePukkaOvernight();
   // If Po genuinely used her charged 3-kill turn on the night we just left, clear the flag now.
   // An Exorcist-blocked night never sets poChargedUsedAtNight, so the flag correctly survives
   // untouched through any number of blocked nights until she actually gets a real turn.
@@ -12094,7 +12322,8 @@ const APP_PHONE_CHOICES = {
 function appMarkArtistAsked(a){
   if(!a) return;
   a.markers = a.markers || [];
-  if(!a.markers.includes('ability_used')){ a.markers.push('ability_used'); a.artistUsedAtDay = game.dayNum; }
+  if(a.character!=='Artist'){ if(!a.borrowedArtistUsed){ a.borrowedArtistUsed = true; a.artistUsedAtDay = game.dayNum; } else if(hasActiveBaristaTwiceGrant(a) && !a.artistRound2Used){ a.artistRound2Used = true; a.artistRound2UsedAtDay = game.dayNum; } }
+  else if(!a.markers.includes('ability_used')){ a.markers.push('ability_used'); a.artistUsedAtDay = game.dayNum; }
   else if(hasActiveBaristaTwiceGrant(a) && !a.artistRound2Used){ a.artistRound2Used = true; a.artistRound2UsedAtDay = game.dayNum; }
   logAction(`Artist (${a.name}) asked her question from her phone — ability used.`);
 }
