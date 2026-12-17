@@ -739,6 +739,26 @@ body.m-ui #alert-host{top:62px;}
   .seat-row .rv-sel{flex:1 1 100%;max-width:none !important;}
   .seat-row > .ghost.small{margin-left:auto;}
 }
+/* Script choice: 2 per row on phones, 4 in a row on wide screens; Mixed opens script checkboxes. */
+.script-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;}
+.script-cards .choice-card.sel{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold);}
+body.m-ui .script-cards{grid-template-columns:1fr 1fr;gap:8px;}
+body.m-ui .script-cards .choice-card{padding:12px;min-width:0;}
+body.m-ui .script-cards .choice-card h3{font-size:15px;}
+body.m-ui .script-cards .choice-card p{font-size:12px;}
+.mix-pick{margin-top:12px;border:1px dashed var(--gold);border-radius:8px;padding:12px;}
+.mix-opt{display:flex;align-items:center;gap:10px;padding:10px 6px;border-radius:6px;font-size:15px;cursor:pointer;}
+.mix-opt input{width:20px;height:20px;}
+.mix-opt.on{color:var(--gold-bright);}
+/* Mixed pool: search + script filter, and a small script tag on every token. */
+.pool-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 4px;}
+.pool-tools input[type=search]{flex:1 1 100%;min-width:0;padding:9px 10px;font-size:15px;}
+.pool-chip{border:1px solid var(--line);background:transparent;color:var(--parchment);border-radius:16px;padding:6px 11px;font-size:13px;font-family:inherit;}
+.pool-chip.on{border-color:var(--gold);color:var(--gold-bright);background:rgba(201,162,39,.12);}
+.pool-tag{font-size:9.5px;border:1px solid var(--line);border-radius:8px;padding:0 4px;color:var(--mist);margin-inline-start:2px;}
+.pool-tag.tb{border-color:#4a9fe0;color:#8cc4f0;} .pool-tag.sv{border-color:#9b6bd6;color:#c7a6f0;} .pool-tag.bmr{border-color:#d0503c;color:#f0a090;}
+.jinx-box{border:1px solid #c9a227;background:rgba(201,162,39,.08);border-radius:8px;padding:10px 12px;margin:10px 0 12px;font-size:13.5px;line-height:1.45;}
+.jinx-box b{color:var(--gold-bright);}
 </style>
 </head>
 <body>
@@ -934,7 +954,65 @@ const LORIC_CHARACTERS = [
   {name:'Zenomancer', nameAr:'زينومانسر', ability:'One or more players each have a goal. When achieved, that player learns a piece of true info.', abilityAr:'لدى لاعب واحد أو أكثر هدف سري. عند تحقيقه، يتعلم ذلك اللاعب معلومة حقيقية واحدة.', wikiUrl:'https://wiki.bloodontheclocktower.com/Zenomancer'},
 ];
 const LORIC_LOOKUP = Object.fromEntries(LORIC_CHARACTERS.map(c=>[c.name,c]));
+/* ---------------- MIXED GAMES ----------------
+   The Storyteller can mix two or all three scripts. game.script is then 'mixed' and
+   game.mixScripts lists which ones (e.g. ['tb','sv']). applyScript('mixed') builds
+   SCRIPTS.mixed / TRAVELLERS_BY_SCRIPT.mixed from just those scripts, so everything that reads
+   "the active script" (token pool, character sheet, night order, phones) shows only them. */
+const SCRIPT_KEYS = ['tb','sv','bmr'];
+const SCRIPT_SHORT = {tb:'TB', sv:'S&V', bmr:'BMR'};
+// Official night-order positions [first night, other nights] for every character that wakes —
+// used only to slot characters from different scripts into one combined order. Within a single
+// script the app's own order always wins (see mergeNightOrders).
+const NIGHT_POS = {"Assassin":[0,36],"Barista":[1,1],"Bone Collector":[0,1],"Bureaucrat":[1,1],"Butler":[39,67],"Cerenovus":[25,15],"Chambermaid":[51,70],"Chef":[36,0],"Clockmaker":[41,0],"Courtier":[19,8],"Devil's Advocate":[22,13],"Dreamer":[42,56],"Empath":[37,53],"Evil Twin":[23,0],"Exorcist":[0,21],"Fang Gu":[0,29],"Flowergirl":[0,57],"Fortune Teller":[38,54],"Gambler":[0,10],"Godfather":[21,37],"Gossip":[0,38],"Grandmother":[40,51],"Harlot":[0,1],"Imp":[0,24],"Innkeeper":[0,9],"Investigator":[35,0],"Juggler":[0,61],"Librarian":[34,0],"Mathematician":[52,71],"Monk":[0,12],"Moonchild":[0,50],"No Dashii":[0,30],"Oracle":[0,59],"Philosopher":[2,2],"Pit-Hag":[0,16],"Po":[0,28],"Poisoner":[17,7],"Professor":[0,43],"Pukka":[28,26],"Ravenkeeper":[0,52],"Sage":[0,42],"Sailor":[11,4],"Scarlet Woman":[0,19],"Seamstress":[43,60],"Shabaloth":[0,27],"Snake Charmer":[20,11],"Spy":[49,68],"Thief":[1,1],"Town Crier":[0,58],"Undertaker":[0,55],"Vigormortis":[0,32],"Vortox":[0,31],"Washerwoman":[33,0],"Witch":[24,14],"Zombuul":[0,25]};
+// Which script each character (and Traveller) comes from — for the script tags in a mixed pool.
+const CHAR_SCRIPT = {};
+SCRIPT_KEYS.forEach(k=>Object.values(SCRIPTS[k].characters).flat().forEach(c=>{ CHAR_SCRIPT[c.name] = k; }));
+function activeMix(){
+  const m = game && Array.isArray(game.mixScripts) ? game.mixScripts.filter(k=>SCRIPT_KEYS.includes(k)) : [];
+  return m.length>=2 ? SCRIPT_KEYS.filter(k=>m.includes(k)) : SCRIPT_KEYS.slice();
+}
+// The scripts whose characters can be in this game.
+function activeScriptKeys(){
+  if(!game) return ['tb'];
+  return game.script==='mixed' ? activeMix() : [game.script || 'tb'];
+}
+// True when this script's characters can be in the game: that script, or a mix that includes it.
+function scriptHas(key){ return activeScriptKeys().includes(key); }
+// One night order from several: keeps every script's own order (each list's neighbours stay in
+// sequence) and fills in between scripts by the official positions.
+function mergeNightOrders(lists, which){
+  const idx = which==='first' ? 0 : 1;
+  const pos = n => (NIGHT_POS[n] && NIGHT_POS[n][idx]) || 500;
+  const names = [...new Set(lists.flat())];
+  const after = {}; const indeg = {};
+  names.forEach(n=>{ after[n] = new Set(); indeg[n] = 0; });
+  lists.forEach(list=>{ for(let i=1;i<list.length;i++){ const a=list[i-1], b=list[i]; if(a!==b && !after[a].has(b)){ after[a].add(b); indeg[b]++; } } });
+  const out = []; const ready = names.filter(n=>indeg[n]===0);
+  while(ready.length){
+    ready.sort((a,b)=>pos(a)-pos(b));
+    const n = ready.shift(); out.push(n);
+    after[n].forEach(m=>{ if(--indeg[m]===0) ready.push(m); });
+  }
+  names.forEach(n=>{ if(!out.includes(n)) out.push(n); });   // safety: never drop a character
+  return out;
+}
+function buildMixedScript(keys){
+  const characters = {townsfolk:[], outsider:[], minion:[], demon:[]};
+  keys.forEach(k=>Object.keys(characters).forEach(t=>characters[t].push(...SCRIPTS[k].characters[t])));
+  return {
+    label: 'Mixed — ' + keys.map(k=>SCRIPTS[k].label).join(' + '),
+    characters,
+    firstNightOrder: mergeNightOrders(keys.map(k=>SCRIPTS[k].firstNightOrder), 'first'),
+    otherNightOrder: mergeNightOrders(keys.map(k=>SCRIPTS[k].otherNightOrder), 'other'),
+  };
+}
 function applyScript(scriptKey){
+  if(scriptKey==='mixed'){
+    const mix = activeMix();
+    SCRIPTS.mixed = buildMixedScript(mix);
+    TRAVELLERS_BY_SCRIPT.mixed = mix.flatMap(k=>TRAVELLERS_BY_SCRIPT[k]||[]);
+  }
   const script = SCRIPTS[scriptKey] || SCRIPTS.tb;
   CHARACTERS = script.characters;
   ALL_CHARS = [...CHARACTERS.townsfolk, ...CHARACTERS.outsider, ...CHARACTERS.minion, ...CHARACTERS.demon];
@@ -992,7 +1070,10 @@ function getMarkerCountdown(p, markerId){
   }
   return null;
 }
-function markersForScript(scriptKey){ return MARKERS.filter(m=>m.scripts.includes(scriptKey)); }
+function markersForScript(scriptKey){
+  const keys = scriptKey==='mixed' ? activeMix() : [scriptKey];
+  return MARKERS.filter(m=>m.scripts.some(k=>keys.includes(k)));
+}
 // Good-only debuffs — evil-aligned characters can't be Poisoned, Drunk (effect), Cursed, or Mad.
 const GOOD_ONLY_MARKERS = ['poisoned', 'drunk_effect', 'cursed', 'mad'];
 function markersForPlayer(p){
@@ -1047,7 +1128,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.2.1';
+const APP_BUILD = '2026.12.17.1';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -1733,11 +1814,11 @@ function noDashiiPoisonedIds(){
 const ATHEIST_FAKE_INFO_CHARS = ['Investigator','Chef','Empath','Fortune Teller','Clockmaker','Dreamer','Mathematician','Oracle','Seamstress'];
 function isUnreliable(p){
   if(!p) return false;
-  if(game.script==='sv') syncVigormortisPoison();
+  if(scriptHas('sv')) syncVigormortisPoison();
   if(hasActiveBaristaSoberGrant(p)) return false;
   if(p.isDrunk || hasMarker(p,'poisoned') || hasMarker(p,'drunk_effect') || hasMarker(p,'pukka_poison')) return true;
   if(game.atheistMode && p.character && ATHEIST_FAKE_INFO_CHARS.includes(p.character)) return true;
-  if(game.script==='sv'){
+  if(scriptHas('sv')){
     if(noDashiiPoisonedIds().includes(p.id)) return true;
     const vortoxInPlay = game.players.some(x=>x.character==='Vortox' && x.alive);
     if(vortoxInPlay && p.character && TYPE_OF[p.character]==='townsfolk' && VORTOX_INFO_CHARS.includes(p.character)) return true;
@@ -2765,7 +2846,7 @@ function ushapePointAtFraction(t){
 function drawEvilTwinString(){
   const svg = document.getElementById('evil-twin-string-svg');
   if(!svg) return;
-  if(!game || game.script!=='sv'){ svg.innerHTML=''; return; }
+  if(!game || !scriptHas('sv')){ svg.innerHTML=''; return; }
   const evilTwin = game.players.find(p=>p.character==='Evil Twin');
   const counterpart = game.players.find(p=>hasMarker(p,'evil_twin_counterpart'));
   if(!evilTwin || !counterpart || !(evilTwin.alive || evilTwin.actsWhileDead) || !counterpart.alive){ svg.innerHTML=''; return; }
@@ -2802,7 +2883,7 @@ function drawEvilTwinString(){
 function drawGrandmotherString(){
   const svg = document.getElementById('grandmother-string-svg');
   if(!svg) return;
-  if(!game || game.script!=='bmr'){ svg.innerHTML=''; return; }
+  if(!game || !scriptHas('bmr')){ svg.innerHTML=''; return; }
   const grandmother = game.players.find(p=>p.character==='Grandmother');
   const grandchild = game.players.find(p=>hasMarker(p,'grandchild'));
   if(!grandmother || !grandchild || !grandmother.alive || !grandchild.alive){ svg.innerHTML=''; return; }
@@ -2826,7 +2907,7 @@ function drawGrandmotherString(){
 function drawButlerMasterChain(){
   const svg = document.getElementById('butler-chain-svg');
   if(!svg) return;
-  if(!game || game.script!=='tb'){ svg.innerHTML=''; return; }
+  if(!game || !scriptHas('tb')){ svg.innerHTML=''; return; }
   const butler = game.players.find(p=>p.character==='Butler');
   const master = game.players.find(p=>hasMarker(p,'butler_master'));
   if(!butler || !master || !butler.alive || !master.alive){ svg.innerHTML=''; return; }
@@ -2866,7 +2947,7 @@ function drawButlerMasterChain(){
 function drawVortoxTornadoLinks(){
   const svg = document.getElementById('vortox-tornado-svg');
   if(!svg) return;
-  if(!game || game.script!=='sv'){ svg.innerHTML=''; return; }
+  if(!game || !scriptHas('sv')){ svg.innerHTML=''; return; }
   const vortox = game.players.find(p=>p.character==='Vortox' && p.alive);
   if(!vortox){ svg.innerHTML=''; return; }
   const targets = game.players.filter(p=>p.character && TYPE_OF[p.character]==='townsfolk' && VORTOX_INFO_CHARS.includes(p.character));
@@ -3110,7 +3191,7 @@ function drawPoisonerPoisonStream(){
 function drawNoDashiiPoisonStreams(){
   const svg = document.getElementById('nodashii-poison-svg');
   if(!svg) return;
-  if(!game || game.script!=='sv'){ svg.innerHTML=''; return; }
+  if(!game || !scriptHas('sv')){ svg.innerHTML=''; return; }
   const noDashii = game.players.find(p=>p.character==='No Dashii' && p.alive);
   if(!noDashii){ svg.innerHTML=''; return; }
   const targets = noDashiiPoisonedIds().map(id=>game.players.find(p=>p.id===id)).filter(Boolean);
@@ -3767,20 +3848,19 @@ screens['tokens'] = () => {
   return `
   <div class="panel">
     <h2 style="margin-top:0;">Which script are you running?</h2>
-    <div class="row" style="gap:12px;">
-      <div class="choice-card" style="flex:1;min-width:200px;${game.script==='tb'?'border-color:var(--gold);box-shadow:0 0 0 1px var(--gold);':''}" onclick="setScript('tb')">
-        <h3 style="margin:0 0 4px;">Trouble Brewing</h3>
-        <p class="muted" style="margin:0;">Beginner — Minimum 5 players.</p>
-      </div>
-      <div class="choice-card" style="flex:1;min-width:200px;${game.script==='sv'?'border-color:var(--gold);box-shadow:0 0 0 1px var(--gold);':''}" onclick="setScript('sv')">
-        <h3 style="margin:0 0 4px;">Sects &amp; Violets</h3>
-        <p class="muted" style="margin:0;">Intermediate — Minimum 7 players.</p>
-      </div>
-      <div class="choice-card" style="flex:1;min-width:200px;${game.script==='bmr'?'border-color:var(--gold);box-shadow:0 0 0 1px var(--gold);':''}" onclick="setScript('bmr')">
-        <h3 style="margin:0 0 4px;">Bad Moon Rising</h3>
-        <p class="muted" style="margin:0;">Advanced — Minimum 7 players.</p>
-      </div>
+    <div class="script-cards">
+      ${[['tb','Trouble Brewing','Beginner — Minimum 5 players.'],['sv','Sects &amp; Violets','Intermediate — Minimum 7 players.'],['bmr','Bad Moon Rising','Advanced — Minimum 7 players.'],['mixed','🔀 Mixed','Mix 2 or all 3 scripts — Minimum 7 players.']].map(([k,t,d])=>`
+      <div class="choice-card ${game.script===k?'sel':''}" onclick="setScript('${k}')">
+        <h3 style="margin:0 0 4px;">${t}</h3>
+        <p class="muted" style="margin:0;">${d}</p>
+      </div>`).join('')}
     </div>
+    ${game.script==='mixed' ? `
+    <div class="mix-pick reveal-swift">
+      <div class="eyebrow" style="margin-bottom:6px;">Scripts in the mix <span class="muted" style="text-transform:none;letter-spacing:0;">— pick at least 2</span></div>
+      ${SCRIPT_KEYS.map(k=>`<label class="mix-opt ${activeMix().includes(k)?'on':''}"><input type="checkbox" ${activeMix().includes(k)?'checked':''} onchange="toggleMixScript('${k}')"> ${SCRIPTS[k].label}</label>`).join('')}
+      <p class="muted" style="margin:8px 0 0;font-size:12.5px;">Players' phones show the characters and night order of these scripts only.</p>
+    </div>` : ''}
   </div>
   ${chosen ? `
   <div class="panel reveal-swift">
@@ -3819,7 +3899,17 @@ screens['tokens'] = () => {
   ` : ''}
   `;
 };
+// Mixed game: which scripts are in the mix (at least 2). Changing it rebuilds the pool.
+function toggleMixScript(k){
+  const cur = activeMix();
+  let next = cur.includes(k) ? cur.filter(x=>x!==k) : [...cur, k];
+  if(next.length<2){ ui.modal = {type:'info', message:'A mixed game needs at least 2 scripts.', lightClose:true}; renderModal(); render(); return; }
+  game.mixScripts = SCRIPT_KEYS.filter(x=>next.includes(x));
+  poolSetupEffectAdjustments = {};
+  setScript('mixed');
+}
 function setScript(key){
+  if(key==='mixed' && !(Array.isArray(game.mixScripts) && game.mixScripts.length>=2)) game.mixScripts = SCRIPT_KEYS.slice();
   game.script = key;
   game.scriptConfirmed = true;
   applyScript(key);
@@ -3830,7 +3920,14 @@ function setScript(key){
 }
 function manualPoolHtml(chart){
   const types = game.atheistMode ? ['townsfolk','outsider'] : ['townsfolk','outsider','minion','demon'];
-  return types.map(type=>{
+  const mixed = game.script==='mixed';
+  ui.poolFilter = mixed ? (ui.poolFilter || 'all') : 'all';
+  const tools = mixed ? `
+    <div class="pool-tools">
+      <input type="search" id="pool-search" placeholder="Search characters..." oninput="applyPoolFilter()" autocomplete="off">
+      ${['all', ...activeMix()].map(k=>`<button type="button" class="pool-chip ${ui.poolFilter===k?'on':''}" data-k="${k}" onclick="setPoolFilter('${k}')">${k==='all'?'All':SCRIPT_SHORT[k]}</button>`).join('')}
+    </div>` : '';
+  return tools + types.map(type=>{
     const idx = ['townsfolk','outsider','minion','demon'].indexOf(type);
     const max = chart[idx];
     return `
@@ -3838,14 +3935,31 @@ function manualPoolHtml(chart){
       <div class="eyebrow">${type} <span class="muted" id="pool-count-${type}" data-max="${max}" data-base-max="${max}" style="text-transform:none;letter-spacing:0;">(0/${max})</span></div>
       <div class="pool-grid" style="display:grid;grid-template-columns:repeat(4, 1fr);gap:6px;margin-top:6px;justify-items:start;">
         ${CHARACTERS[type].map(c=>`
-          <label style="display:flex;align-items:center;gap:5px;font-size:12.5px;border:1px solid var(--line);padding:4px 8px;border-radius:14px;cursor:pointer;">
-            <input type="checkbox" class="pool-check" data-name="${c.name}" data-type="${type}" style="width:auto;" onchange="onPoolCheckChange(this)"> ${c.name}
+          <label class="pool-tok" data-script="${CHAR_SCRIPT[c.name]||''}" data-search="${(c.name+' '+(c.nameAr||'')).toLowerCase()}" style="display:flex;align-items:center;gap:5px;font-size:12.5px;border:1px solid var(--line);padding:4px 8px;border-radius:14px;cursor:pointer;">
+            <input type="checkbox" class="pool-check" data-name="${c.name}" data-type="${type}" style="width:auto;" onchange="onPoolCheckChange(this)"> ${c.name}${mixed ? ` <span class="pool-tag ${CHAR_SCRIPT[c.name]}">${SCRIPT_SHORT[CHAR_SCRIPT[c.name]]||''}</span>` : ''}
           </label>
         `).join('')}
       </div>
     </div>
   `;
   }).join('');
+}
+// Mixed pool filter — hides tokens without re-rendering, so ticked boxes keep their state.
+function setPoolFilter(k){
+  ui.poolFilter = k;
+  document.querySelectorAll('.pool-chip').forEach(b=>b.classList.toggle('on', b.dataset.k===k));
+  applyPoolFilter();
+}
+function applyPoolFilter(){
+  const q = ((document.getElementById('pool-search')||{}).value || '').trim().toLowerCase();
+  const k = ui.poolFilter || 'all';
+  document.querySelectorAll('.pool-tok').forEach(el=>{
+    const okScript = k==='all' || el.dataset.script===k;
+    const okText = !q || el.dataset.search.includes(q);
+    // A ticked token always stays visible, so you can see everything already in the bag.
+    const ticked = el.querySelector('input').checked;
+    el.style.display = (okScript && okText) || ticked ? '' : 'none';
+  });
 }
 // Tracks which currently-checked characters are actively adjusting the Townsfolk/Outsider
 // split, and by how much — e.g. {'Baron': {from:'townsfolk', to:'outsider', count:2}}. Godfather
@@ -4018,6 +4132,27 @@ screens['review'] = () => `
   </div>
 `;
 // ---- Review & adjust: live role counts, Travellers, and the "Fix role counts" button ----
+// Official jinxes between characters of the three base scripts (wiki, Djinn page). They only
+// matter when both characters are in the same game, which a mixed game makes possible.
+const JINXES = [
+  {a:'Chambermaid', b:'Mathematician', text:'The Chambermaid can detect if the Mathematician will wake tonight.'},
+  {a:'Lunatic', b:'Mathematician', text:'The Mathematician learns if the Lunatic attacks a different player than the real Demon attacked.'},
+  {a:'Fang Gu', b:'Scarlet Woman', text:'If there would be two Demons, one of which was the Scarlet Woman, the Scarlet Woman remains the Scarlet Woman.'},
+  {a:'Recluse', b:'Sage', text:'The Recluse might register as the Demon to the Sage.'},
+  {a:'Mathematician', b:'Drunk', text:"The Mathematician learns if the Drunk's ability yielded false info or failed to work properly."},
+];
+function jinxesInPlay(){
+  if(!game) return [];
+  const inPlay = new Set(game.players.map(p=>p.character).filter(Boolean));
+  game.players.forEach(p=>{ if(p.isDrunk && p.drunkCover) inPlay.add(p.drunkCover); });
+  return JINXES.filter(j=>inPlay.has(j.a) && inPlay.has(j.b));
+}
+function jinxBoxHtml(){
+  const js = jinxesInPlay();
+  if(!js.length) return '';
+  return `<div class="jinx-box"><div style="margin-bottom:4px;">⚠️ <b>Jinx${js.length>1?'es':''} in this game</b> <span class="muted">(official special rules)</span></div>
+    ${js.map(j=>`<div style="margin-top:4px;"><b>${j.a} + ${j.b}:</b> ${j.text}</div>`).join('')}</div>`;
+}
 function reviewTypes(){ return game.atheistMode ? ['townsfolk','outsider'] : ['townsfolk','outsider','minion','demon']; }
 // What the tokens are now, and what they should be for this many normal players
 // (Baron / Fang Gu / Vigormortis / Godfather in play shift the Townsfolk–Outsider split).
@@ -4066,7 +4201,7 @@ function reviewPillsHtml(){
       ${travs.length ? `<span class="role-count-pill" style="border-color:${TYPE_COLORS.traveller};width:auto;padding:0 10px;" title="${travs.length} Traveller${travs.length===1?'':'s'} (extra to the split)"><b style="color:${TYPE_COLORS.traveller};">🧳 ${travs.length}</b></span>` : ''}
       <button class="${needsFix?'primary':'ghost'} small" ${needsFix?'':'disabled'} onclick="fixRoleCounts()" style="margin-left:auto;${needsFix?'':'opacity:.4;cursor:not-allowed;'}" title="Changes only what is needed — every token that still fits stays where it is">🔄 Fix role counts</button>
     </div>
-    <div style="font-size:13px;margin:0 0 10px;min-height:18px;">${line}</div>`;
+    <div style="font-size:13px;margin:0 0 10px;min-height:18px;">${line}</div>${jinxBoxHtml()}`;
 }
 function refreshReview(){
   const l = document.getElementById('review-list'); if(l) l.innerHTML = reviewListHtml();
@@ -5700,6 +5835,7 @@ function mobilePlayHtml(){
       <div class="m-inline">${winButtonsHtml()}</div>
       ${funMeterHtml()}${boardSideStatsHtml()}
       <button class="primary" onclick="openRecap()" style="width:100%;margin-bottom:12px;">📜 Game recap</button>
+      ${jinxBoxHtml() ? `<div style="margin-bottom:12px;">${jinxBoxHtml()}</div>` : ''}
       ${translationWidgetHtml()}
       <div class="panel"><h3 style="margin-top:0;">End-of-night summary</h3><div class="hr"></div>${summaryHtml()}</div>`;
   } else {
@@ -5826,7 +5962,7 @@ function byRoleType(a, b){
 function sortedByRoleType(players){ return players.slice().sort(byRoleType); }
 function isPoisonedVisual(p){
   if(hasMarker(p,'poisoned')) return true;
-  if(game.script==='sv' && noDashiiPoisonedIds().includes(p.id)) return true;
+  if(scriptHas('sv') && noDashiiPoisonedIds().includes(p.id)) return true;
   return false;
 }
 function tokenHtml(p){
@@ -6395,7 +6531,7 @@ function renderModal(){
             <input type="text" id="add-traveller-name" placeholder="Player name" style="width:100%;box-sizing:border-box;" oninput="updateAddTravellerPreview();">
             <input type="tel" id="add-traveller-phone" placeholder="Phone number (optional)" style="width:100%;box-sizing:border-box;margin-top:6px;" oninput="updateAddTravellerPreview();">
           </div>
-          <div class="eyebrow" style="margin-top:10px;">Character${game.script!=='sv' ? ' — none built yet for this script' : ''}</div>
+          <div class="eyebrow" style="margin-top:10px;">Character${!scriptHas('sv') ? ' — none built yet for this script' : ''}</div>
           <select id="add-traveller-char" style="width:100%;" ${TRAVELLER_CHARACTERS.length===0?'disabled':''} onchange="updateAddTravellerPreview();">
             <option value="">Choose a Traveller...</option>
             ${TRAVELLER_CHARACTERS.map(c=>`<option value="${c.name}" style="color:${TYPE_COLORS.traveller};">${c.name}</option>`).join('')}
@@ -6426,7 +6562,7 @@ function tokenActionsHtml(p){
   if(p.character && TYPE_OF[p.character]==='traveller'){
     buttons.push(`<button class="danger" onclick="confirmRemoveTraveller('${p.id}')">🚪 Remove from Game</button>`);
   }
-  if(game.script==='sv'){
+  if(scriptHas('sv')){
     const fangGuInPlay = game.players.some(x=>x.character==='Fang Gu');
     const barberDead = game.players.some(x=>x.character==='Barber' && !x.alive);
     if(fangGuInPlay && p.character && TYPE_OF[p.character]==='outsider'){
@@ -6543,7 +6679,7 @@ function confirmAssignChar(pid){
 // consequences of Pukka's poison — the player poisoned last night dies tonight, and the player
 // who died two nights ago (from Pukka) is revived tonight.
 function resolvePukkaOvernight(){
-  if(!game || game.script!=='bmr') return;
+  if(!game || !scriptHas('bmr')) return;
   game.players.forEach(p=>{
     if(p.pukkaPoisonedAtNight === game.nightNum - 1 && p.alive){
       p.alive = false;
@@ -6750,7 +6886,7 @@ function computeNightSteps(){
   if(lunatic && wouldDemonActTonight(lunatic.drunkCover) && !steps.includes('Lunatic')){
     steps = steps.concat(['Lunatic']);
   }
-  if(game.script==='sv' && game.dayNum>=1){
+  if(scriptHas('sv') && game.dayNum>=1){
     const fg = game.players.find(p=>p.character==='Flowergirl' && p.alive);
     if(fg && !steps.includes('Flowergirl')) steps = steps.concat(['Flowergirl']);
     const tc = game.players.find(p=>p.character==='Town Crier' && p.alive);
@@ -10856,11 +10992,11 @@ function execAnnouncementInnerHtml(textField){
 }
 function currentActiveDayCardHtml(){
   const slots = [];
-  if(game.script==='sv' && game.dayNum===1){
+  if(scriptHas('sv') && game.dayNum===1){
     const juggler = game.players.find(p=>p.character==='Juggler');
     if(juggler) slots.push({done: !!(ui.collapsedNightCards && ui.collapsedNightCards['Juggler-guesses-done'])});
   }
-  if(game.script==='sv'){
+  if(scriptHas('sv')){
     savantActors().forEach(sv=>slots.push({done: !!(ui.collapsedNightCards && ui.collapsedNightCards[savantDoneKey(sv)])}));
     artistActors().forEach(a=>slots.push({done: artistUsed(a) || a.artistSkippedAtDay===game.dayNum}));
   }
@@ -10871,14 +11007,14 @@ function currentActiveDayCardHtml(){
   const doneCount = slots.filter(s=>s.done).length;
   const progressBadge = `<div style="position:absolute;top:10px;left:14px;z-index:2;font-family:'Cinzel',serif;font-size:13px;font-weight:700;color:var(--gold-bright);pointer-events:none;">${Math.min(doneCount+1, total)}/${total}</div>`;
 
-  if(game.script==='sv'){
+  if(scriptHas('sv')){
     const juggler = game.players.find(p=>p.character==='Juggler');
     if(juggler && !hasMarker(juggler,'ability_used')){
       const dcKey = 'Juggler-guesses-done';
       if(!(ui.collapsedNightCards && ui.collapsedNightCards[dcKey])) return wrapDuplicatedCard('Juggler', progressBadge + svJugglerHtml(false));
     }
   }
-  if(game.script==='sv'){
+  if(scriptHas('sv')){
     for(const sv of savantActors()){
       const k = savantDoneKey(sv);
       if(!(ui.collapsedNightCards && ui.collapsedNightCards[k])) return wrapDuplicatedCard(k, progressBadge + svSavantCardHtml(sv, false));
@@ -10892,7 +11028,7 @@ function currentActiveDayCardHtml(){
 }
 function dayPhaseHtml(){
   return `
-    ${game.script==='sv' ? svJugglerHtml() + svDayFlagsHtml() + svSavantHtml() + svArtistHtml() : ''}
+    ${scriptHas('sv') ? svJugglerHtml() + svDayFlagsHtml() + svSavantHtml() + svArtistHtml() : ''}
     ${reactiveDeadCardsHtml()}
     ${executionCardHtml()}
   `;
@@ -10989,7 +11125,7 @@ function svDayFlagsHtml(){
 }
 function svVoteFlagOverlayHtml(){
   if(game.subphase!=='day') return '';
-  if(game.script!=='sv') return '';
+  if(!scriptHas('sv')) return '';
   const hasFG = game.players.some(p=>p.character==='Flowergirl');
   const hasTC = game.players.some(p=>p.character==='Town Crier');
   if(!hasFG && !hasTC) return '';
@@ -11543,7 +11679,7 @@ function advanceToNight(){
   const daPick = game.infoPicks[keyFor("Devil's Advocate")];
   if(daPick && daPick.target) game.devilsAdvocateLastTargetId = daPick.target;
   let shabalothReviveCandidates = [];
-  if(game.script==='bmr' && game.shabalothKillsByNight && game.shabalothKillsByNight[game.nightNum]){
+  if(scriptHas('bmr') && game.shabalothKillsByNight && game.shabalothKillsByNight[game.nightNum]){
     shabalothReviveCandidates = game.shabalothKillsByNight[game.nightNum]
       .map(id=>game.players.find(p=>p.id===id))
       .filter(p=>p && !p.alive); // still dead — only offer genuine candidates
@@ -11922,7 +12058,8 @@ function appSyncSoon(){
 async function appPublish(){
   if(!appState.attached || !NET || !game) return;
   if(appState.gameId !== appEnsureGameId()) await appResetForNewGame();
-  const scriptKey = game.script || 'tb';
+  // A mixed game's key includes its scripts, so changing the mix re-sends the list to phones.
+  const scriptKey = game.script==='mixed' ? 'mixed:'+activeMix().join('+') : (game.script || 'tb');
   if(appState.lastScriptKey !== scriptKey){
     const sd = appBuildScriptData();
     await NET.set(appRoomPath('script'), sd);
