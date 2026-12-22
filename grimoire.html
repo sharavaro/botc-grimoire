@@ -759,6 +759,12 @@ body.m-ui .script-cards .choice-card p{font-size:12px;}
 .pool-tag.tb{border-color:#4a9fe0;color:#8cc4f0;} .pool-tag.sv{border-color:#9b6bd6;color:#c7a6f0;} .pool-tag.bmr{border-color:#d0503c;color:#f0a090;}
 .jinx-box{border:1px solid #c9a227;background:rgba(201,162,39,.08);border-radius:8px;padding:10px 12px;margin:10px 0 12px;font-size:13.5px;line-height:1.45;}
 .jinx-box b{color:var(--gold-bright);}
+.msg-manage-btn{position:absolute;bottom:8px;right:40px;width:30px;height:26px;padding:0;border:1px solid var(--gold);background:var(--bg-panel-2);color:var(--gold-bright);border-radius:5px;font-size:16px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+body.m-ui .msg-manage-btn{width:34px;height:30px;}
+.sentlist-row{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer;}
+.sentlist-row:active{background:rgba(255,255,255,.04);}
+.sentlist-act{font-size:12px;color:var(--gold-bright);margin-top:6px;}
+.chat-manage{color:var(--gold-bright);text-decoration:none;}
 </style>
 </head>
 <body>
@@ -1128,7 +1134,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.22.1';
+const APP_BUILD = '2026.12.23.1';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -1446,8 +1452,143 @@ function markBoxSent(btn){
     if(!list.includes(t)) list.push(t);
     game.sentMarks[key] = list.slice(-12);
     btn.classList.add('sent');
+    // Remember which phone message this button sent last, so it can be edited or unsent later.
+    const ld = appState && appState.lastDelivered;
+    if(ld && Date.now()-ld.t < 8000){ game.sentMsgRef = game.sentMsgRef || {}; game.sentMsgRef[key] = {pid: ld.pid, id: ld.id}; }
     saveGame();
+    decorateSentButtons();
   }catch(e){}
+}
+/* ---------------- EDIT / UNSEND SENT MESSAGES (host only) ----------------
+   Every message sent to a phone keeps its id in game.appInbox[pid]. Editing rewrites it in place
+   (the phone shows it marked as edited); unsending removes it from the phone completely, while the
+   Storyteller's own copy moves to game.unsentMsgs so the recap still shows it, marked as unsent. */
+function sentMsgLive(pid, id){ return !!(game && game.appInbox && game.appInbox[pid] && game.appInbox[pid][id]); }
+// A small "⋯" next to every send button whose last message is still on the phone.
+function decorateSentButtons(){
+  if(!game || !game.sentMsgRef) return;
+  document.querySelectorAll('.msg-box-send-btn').forEach(btn=>{
+    const key = btn.getAttribute('onclick');
+    const ref = key && game.sentMsgRef[key];
+    let more = btn.nextElementSibling && btn.nextElementSibling.classList.contains('msg-manage-btn') ? btn.nextElementSibling : null;
+    if(ref && sentMsgLive(ref.pid, ref.id)){
+      if(!more){
+        more = document.createElement('button');
+        more.type = 'button'; more.className = 'msg-manage-btn'; more.textContent = '⋯';
+        more.title = 'Edit or unsend the message sent to this phone';
+        btn.insertAdjacentElement('afterend', more);
+      }
+      more.onclick = ev=>{ ev.stopPropagation(); openSentMsg(ref.pid, ref.id); };
+    } else if(more) more.remove();
+  });
+}
+(function(){
+  // Cards are re-drawn often; re-attach the "⋯" buttons after every change (batched per frame).
+  let queued = false;
+  const run = ()=>{ queued = false; try{ decorateSentButtons(); }catch(e){} };
+  const start = ()=>{
+    const app = document.getElementById('app'); if(!app || typeof MutationObserver==='undefined') return;
+    new MutationObserver(()=>{ if(!queued){ queued = true; requestAnimationFrame(run); } }).observe(app, {childList:true, subtree:true});
+  };
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+function openSentMsg(pid, id, back){ ui.modal = {type:'sentmsg', kind:'inbox', pid, id, back: back||null}; renderModal(); }
+function openChatMsgManage(pid, id){ ui.modal = {type:'sentmsg', kind:'chat', pid, id, back:{type:'chat', pid}}; renderModal(); }
+function openSentList(pid){ ui.modal = {type:'sentlist', pid}; renderModal(); }
+function sentMsgBack(){ const b = ui.modal && ui.modal.back; ui.modal = b ? Object.assign({}, b) : null; if(ui.modal) renderModal(); else closeModal(); }
+function chatMsgRef(pid, id){
+  const uidOf = appState.claims[appKey(pid)];
+  const t = (appState.chat||{})[uidOf] || {};
+  return uidOf && t[id] ? {uidOf, msg: t[id]} : null;
+}
+function sentMsgModalHtml(){
+  const m0 = ui.modal; const p = game.players.find(x=>x.id===m0.pid);
+  const isChat = m0.kind==='chat';
+  const msg = isChat ? ((chatMsgRef(m0.pid, m0.id)||{}).msg) : (game.appInbox[m0.pid]||{})[m0.id];
+  const back = m0.back ? `<button class="ghost small" onclick="sentMsgBack()">← Back</button>` : `<button class="ghost small" onclick="closeModal()">Close</button>`;
+  if(!msg || !p) return `<div class="modal-overlay" onclick="if(event.target===this) closeModal();"><div class="modal" style="max-width:520px;"><div class="row between"><h3 style="margin:0;">Message</h3>${back}</div><p class="muted">This message is no longer on the phone.</p></div></div>`;
+  const q = !isChat && msg.kind==='question' && msg.qid && game.appQuestions ? game.appQuestions[msg.qid] : null;
+  const answered = !!(q && q.answer) || !!(msg.answeredNames && msg.answeredNames.length);
+  return `<div class="modal-overlay" onclick="if(event.target===this) closeModal();">
+    <div class="modal" style="max-width:520px;">
+      <div class="row between"><h3 style="margin:0;">✏️ Sent to <bdi>${escapeHtml(p.name)}</bdi></h3>${back}</div>
+      <div class="muted" style="font-size:12px;margin-top:4px;">${isChat ? 'Chat message' : escapeHtml(msg.label||'')}${msg.editedAt?' · edited':''}${msg.kind==='question'?' · question with buttons':''}</div>
+      <textarea id="sentmsg-text" dir="auto" rows="5" style="width:100%;box-sizing:border-box;margin-top:10px;font-size:16px;">${escapeHtml(msg.text||'')}</textarea>
+      ${q ? `<p class="muted" style="font-size:12.5px;margin:6px 0 0;">${answered ? '⚠️ They already answered. Editing keeps their answer; unsending also cancels it on the night card.' : 'Unsending also cancels the question on the night card.'}</p>` : ''}
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap;">
+        <button class="primary" style="flex:1;min-width:140px;" onclick="sentMsgSaveEdit()">💾 Save edit</button>
+        <button class="danger" style="flex:1;min-width:140px;" onclick="sentMsgUnsend()">🗑️ Unsend</button>
+      </div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0;">Edited messages update on their phone, marked "(معدّلة)". Unsent messages disappear from their phone completely.</p>
+    </div></div>`;
+}
+function sentListModalHtml(){
+  const p = game.players.find(x=>x.id===ui.modal.pid);
+  const inbox = (game.appInbox||{})[ui.modal.pid] || {};
+  const ids = Object.keys(inbox).filter(id=>inbox[id] && inbox[id].kind!=='role').sort((a,b)=>(inbox[b].at||0)-(inbox[a].at||0));
+  const fmtT = t=>{ const d = new Date(t||0); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
+  return `<div class="modal-overlay" onclick="if(event.target===this) closeModal();">
+    <div class="modal" style="max-width:560px;">
+      <div class="row between"><h3 style="margin:0;">📨 Sent to <bdi>${escapeHtml(p ? p.name : '')}</bdi></h3><button class="ghost small" onclick="closeModal()">Close</button></div>
+      <div class="hr"></div>
+      ${ids.length ? ids.map(id=>{ const m = inbox[id]; return `
+        <div class="sentlist-row" onclick="openSentMsg('${ui.modal.pid}','${id}',{type:'sentlist',pid:'${ui.modal.pid}'})">
+          <div class="muted" style="font-size:11.5px;">${escapeHtml(m.label||'')} · ${fmtT(m.at)}${m.editedAt?' · edited':''}${m.kind==='question'?' · question':''}</div>
+          <div dir="rtl" style="font-size:15px;margin-top:2px;">${escapeHtmlBr(recapStripHeader(m.text||''))}</div>
+          <div class="sentlist-act">✏️ Edit / 🗑️ Unsend</div>
+        </div>`; }).join('') : '<p class="muted">Nothing sent to this phone yet.</p>'}
+    </div></div>`;
+}
+async function sentMsgSaveEdit(){
+  const m0 = ui.modal; const el = document.getElementById('sentmsg-text');
+  const text = (el ? el.value : '').trim();
+  if(!text){ showInfo('The message is empty — use Unsend to remove it.'); return; }
+  try{
+    if(m0.kind==='chat'){
+      const ref = chatMsgRef(m0.pid, m0.id); if(!ref) return;
+      const msg = Object.assign({}, ref.msg, {text: text.slice(0,600), editedAt: Date.now()});
+      appState.chat[ref.uidOf][m0.id] = msg;
+      await NET.set(appRoomPath(`chat/${ref.uidOf}/${m0.id}`), msg);
+    } else {
+      const msg = (game.appInbox[m0.pid]||{})[m0.id]; if(!msg) return;
+      msg.text = text; msg.editedAt = Date.now();
+      saveGame();
+      const uidOf = appState.claims[appKey(m0.pid)];
+      if(uidOf && NET && appState.attached) await NET.set(appRoomPath(`private/${uidOf}/inbox/${m0.id}`), msg);
+      const p = game.players.find(x=>x.id===m0.pid);
+      logAction(`✏️ Edited a message sent to ${p ? p.name : '?'}.`);
+    }
+    sentMsgBack(); if(m0.kind==='chat') appChatRerender(); else refreshAfterSentChange();
+  }catch(e){ showInfo('Could not update the message: '+(e && e.message ? e.message : e)); }
+}
+async function sentMsgUnsend(){
+  const m0 = ui.modal;
+  try{
+    if(m0.kind==='chat'){
+      const ref = chatMsgRef(m0.pid, m0.id); if(!ref) return;
+      delete appState.chat[ref.uidOf][m0.id];
+      await NET.remove(appRoomPath(`chat/${ref.uidOf}/${m0.id}`));
+    } else {
+      const inbox = game.appInbox[m0.pid]||{}; const msg = inbox[m0.id]; if(!msg) return;
+      game.unsentMsgs = game.unsentMsgs || {}; game.unsentMsgs[m0.pid] = game.unsentMsgs[m0.pid] || {};
+      game.unsentMsgs[m0.pid][m0.id] = Object.assign({}, msg, {unsentAt: Date.now()});
+      delete inbox[m0.id];
+      // An unsent question is cancelled: its buttons go and any answer stops filling the night card.
+      if(msg.kind==='question' && msg.qid && game.appQuestions && game.appQuestions[msg.qid]) game.appQuestions[msg.qid].superseded = true;
+      // The card's send button goes back to plain, so it can be sent fresh.
+      Object.keys(game.sentMsgRef||{}).forEach(k=>{ const r = game.sentMsgRef[k]; if(r && r.pid===m0.pid && r.id===m0.id){ delete game.sentMsgRef[k]; if(game.sentMarks) delete game.sentMarks[k]; } });
+      saveGame();
+      const uidOf = appState.claims[appKey(m0.pid)];
+      if(uidOf && NET && appState.attached) await NET.remove(appRoomPath(`private/${uidOf}/inbox/${m0.id}`));
+      const p = game.players.find(x=>x.id===m0.pid);
+      logAction(`🗑️ Unsent a message sent to ${p ? p.name : '?'}.`);
+    }
+    sentMsgBack(); if(m0.kind==='chat') appChatRerender(); else refreshAfterSentChange();
+  }catch(e){ showInfo('Could not unsend the message: '+(e && e.message ? e.message : e)); }
+}
+function refreshAfterSentChange(){
+  if(route==='play' && typeof refreshPlay==='function') refreshPlay(); else render();
+  if(ui.modal) renderModal();
 }
 function msgBoxEdited(box){
   try{
@@ -3520,14 +3661,13 @@ function recapStripHeader(text){
 }
 function recapMessages(arLabel){
   const rows = [];
-  const inbox = game.appInbox || {};
-  Object.keys(inbox).forEach(pid=>{
+  [game.appInbox || {}, game.unsentMsgs || {}].forEach(store=>Object.keys(store).forEach(pid=>{
     const p = game.players.find(x=>x.id===pid);
-    Object.values(inbox[pid]||{}).forEach(m=>{
-      if(!m || m.label!==arLabel) return;
+    Object.values(store[pid]||{}).forEach(m=>{
+      if(!m || m.label!==arLabel || m.kind==='role') return;
       rows.push({at:m.at||0, p, m});
     });
-  });
+  }));
   return rows.sort((x,y)=>x.at-y.at);
 }
 function recapSegmentHtml(seg, i, segs){
@@ -3560,8 +3700,8 @@ function recapSegmentHtml(seg, i, segs){
       const ch = start && p ? start.find(x=>x.id===p.id) : null;
       const isQ = m.kind==='question';
       const ans = m.answeredNames && m.answeredNames.length ? m.answeredNames.join('، ') : null;
-      return `<div class="rc-msg"><div class="rc-to"><b><bdi>${escapeHtml(name)}</bdi></b>${ch&&ch.char?` <span style="color:${recapCharColor(ch)};font-size:12px;">${escapeHtml(recapCharLabel(ch))}</span>`:''}${isQ?' <span class="muted rc-small">asked</span>':''}</div>
-        <div class="rc-text" dir="rtl">${escapeHtmlBr(recapStripHeader(m.text))}</div>
+      return `<div class="rc-msg"><div class="rc-to"><b><bdi>${escapeHtml(name)}</bdi></b>${ch&&ch.char?` <span style="color:${recapCharColor(ch)};font-size:12px;">${escapeHtml(recapCharLabel(ch))}</span>`:''}${isQ?' <span class="muted rc-small">asked</span>':''}${m.editedAt?' <span class="muted rc-small">✏️ edited</span>':''}${m.unsentAt?' <span class="rc-small" style="color:#e0483f;">🗑️ unsent</span>':''}</div>
+        <div class="rc-text" dir="rtl" style="${m.unsentAt?'text-decoration:line-through;opacity:.6;':''}">${escapeHtmlBr(recapStripHeader(m.text))}</div>
         ${isQ ? `<div class="rc-ans">${ans ? `↩️ Answered: <b dir="auto">${escapeHtml(ans)}</b>` : '<span class="muted">No answer</span>'}</div>` : ''}</div>`;
     }).join(''));
   }
@@ -6221,6 +6361,8 @@ function renderModal(){
     `;
     return;
   }
+  if(ui.modal.type==='sentmsg'){ host.innerHTML = sentMsgModalHtml(); return; }
+  if(ui.modal.type==='sentlist'){ host.innerHTML = sentListModalHtml(); return; }
   if(ui.modal.type==='recap'){
     host.innerHTML = `
       <div class="modal-overlay rc-overlay" onclick="if(event.target===this) closeModal();">
@@ -6451,6 +6593,7 @@ function renderModal(){
           <div class="row">
             <button class="${p.alive?'danger':'primary'}" onclick="toggleAlive('${p.id}')">${p.alive?'Mark dead':'Revive'}</button>
             ${!p.alive ? `<button class="ghost" onclick="toggleGhostVote('${p.id}')">${p.ghostVoteUsed?'Restore ghost vote':'Mark ghost vote used'}</button>` : ''}
+            ${(()=>{ const ib = (game.appInbox||{})[p.id]||{}; const n = Object.values(ib).filter(m=>m && m.kind!=='role').length; return n ? `<button class="ghost" onclick="openSentList('${p.id}')">📨 Sent messages (${n})</button>` : ''; })()}
           </div>
           ${tokenActionsHtml(p)}
           <div class="hr"></div>
@@ -12229,6 +12372,7 @@ async function appDeliver(pid, msg, role){
   appEnsureStores();
   game.appInbox[pid] = game.appInbox[pid] || {};
   if(msg) game.appInbox[pid][msg.id] = msg;
+  if(msg) appState.lastDelivered = {pid, id: msg.id, t: Date.now()};   // lets the card's send button find this message later
   if(role) game.appRoles[pid] = role;
   saveGame();
   const uidOf = appState.claims[appKey(pid)];
@@ -12934,7 +13078,7 @@ function appChatModalHtml(){
       ${players.length ? `<div style="margin-bottom:6px;">${chips}</div>` : '<p class="muted">No player has joined from a phone yet.</p>'}
       ${sel ? `
         <div id="st-chat-log" style="max-height:42vh;overflow-y:auto;padding:4px 2px;">
-          ${th.length ? th.map(m=>`<div class="stchat-bub ${m.from}"><bdi>${escapeHtml(m.text)}</bdi><div class="muted" style="font-size:10px;">${m.from==='p'?escapeHtml(game.players.find(x=>x.id===sel).name):'You'} · ${fmtT(m.at)}</div></div>`).join('') : '<p class="muted" style="text-align:center;">No messages yet — you can start the conversation.</p>'}
+          ${th.length ? th.map(m=>`<div class="stchat-bub ${m.from}"><bdi>${escapeHtml(m.text)}</bdi><div class="muted" style="font-size:10px;">${m.from==='p'?escapeHtml(game.players.find(x=>x.id===sel).name):'You'} · ${fmtT(m.at)}${m.editedAt?' · edited':''}${m.from==='st'?` · <a href="#" class="chat-manage" onclick="event.preventDefault();openChatMsgManage('${sel}','${m.id}')">✏️ Edit / 🗑️ Unsend</a>`:''}</div></div>`).join('') : '<p class="muted" style="text-align:center;">No messages yet — you can start the conversation.</p>'}
         </div>
         <textarea id="st-chat-input" rows="2" maxlength="600" style="width:100%;box-sizing:border-box;margin-top:8px;" placeholder="Reply to ${escapeHtml(game.players.find(x=>x.id===sel).name)}…" oninput="appChatDraftInput(this.value)">${escapeHtml(((ui.chatDraft||{})[sel])||'')}</textarea>
         <div class="row" style="justify-content:flex-end;margin-top:8px;"><button class="primary" onclick="appChatSend()">Send</button></div>

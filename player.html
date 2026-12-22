@@ -241,7 +241,7 @@ textarea.plain{width:100%;box-sizing:border-box;background:var(--panel-2);color:
    player's own private node (role + inbox). Writes only: its own claim,
    presence, and read receipts. Firebase rules enforce all of this.
    ========================================================================== */
-const PLAYER_BUILD = '2026.11.19.2';
+const PLAYER_BUILD = '2026.12.23.1';
 // Public project identifiers (not secrets) -- access is controlled by database.rules.json.
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyBipnpL4ROv_GfMy5tTOcstQjC__8g8-tc",
@@ -745,6 +745,12 @@ function onPrivate(v){
   S.priv = v || {inbox:{}};
   const inbox = S.priv.inbox || {};
   const fresh = Object.keys(inbox).filter(id=>!prevInbox[id] && inbox[id].kind!=='role');
+  // The Storyteller edited a message already on this phone.
+  const edited = Object.keys(inbox).filter(id=>prevInbox[id] && inbox[id].editedAt && inbox[id].editedAt!==prevInbox[id].editedAt);
+  if(!firstLoad && !fresh.length && edited.length){
+    showBanner('✏️ عدّل الراوي رسالة');
+    try{ navigator.vibrate && navigator.vibrate([180,80,180]); }catch(e){}
+  }
   const prevRoleAt = (prev && prev.role && prev.role.at) || null;
   const roleChanged = !!(S.priv.role && S.priv.role.at && S.priv.role.at!==prevRoleAt);
   if(!firstLoad && (fresh.length || roleChanged)){
@@ -895,7 +901,7 @@ function questionCardHtml(q){
   const n = qN(q);
   if(q.answeredNames || sent){
     const names = q.answeredNames || (sent.skip ? ['لا أحد'] : sent.text ? [sent.text] : sent.pairs ? sent.pairs.map(x=>`${optionName(q,x.pid)} = ${charLabel(q,x.char)}`) : (sent.picks||[]).map(pid=>optionName(q,pid)).concat(sent.char ? [charLabel(q, sent.char)] : []));
-    return `<div class="card msg"><div class="lbl"><span>${esc(q.label||'')}</span><span>اختيارك</span></div><div class="msgtext">${fmt(q.text)}</div>
+    return `<div class="card msg"><div class="lbl"><span>${esc(q.label||'')}${q.editedAt?' <span class="muted">(معدّلة)</span>':''}</span><span>اختيارك</span></div><div class="msgtext">${fmt(q.text)}</div>
       <div class="qdone">${q.answeredNames ? '✓ استلم الراوي اختيارك' : '✓ تم الإرسال'}: <b>${names.map(x=>`<bdi>${esc(x)}</bdi>`).join(' و ')}</b></div></div>`;
   }
   if(q.pairs || q.textInput) return questionCardSpecialHtml(q);
@@ -1081,7 +1087,12 @@ function scrollChat(){ setTimeout(()=>{ const cl = document.getElementById('chat
 function onChat(v){
   const prevIds = new Set(Object.keys(S.chat||{}));
   S.chat = v || {};
+  const prevChat = S._prevChat || {};
   const newSt = Object.keys(S.chat).filter(k=>!prevIds.has(k) && S.chat[k].from==='st');
+  // An edited Storyteller reply counts as news too.
+  const editedSt = Object.keys(S.chat).filter(k=>prevIds.has(k) && S.chat[k].from==='st' && S.chat[k].editedAt && S.chat[k].editedAt!==(prevChat[k]||{}).editedAt);
+  S._prevChat = JSON.parse(JSON.stringify(S.chat));
+  if(editedSt.length && !newSt.length && S.chatLoaded && !(S.view && S.view.type==='chat')){ showBanner('✏️ عدّل الراوي رده'); try{ navigator.vibrate && navigator.vibrate([120,60,120]); }catch(e){} render(); return; }
   if(S.view && S.view.type==='chat'){ markChatRead(); render(); scrollChat(); return; }
   if(newSt.length && prevIds.size>=0 && S.chatLoaded){
     showBanner('💬 رد جديد من الراوي');
@@ -1105,7 +1116,7 @@ function chatView(){
   return `<div class="card">
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><button class="ghost" style="padding:6px 12px;" onclick="closeView()">→ رجوع</button><b style="font-size:16px;">🎭 محادثة خاصة مع الراوي</b></div>
     <p class="muted" style="font-size:12px;margin:0;">رسالتك تصل إلى الراوي وحده — مناسبة لسؤال عن القواعد. تُحذف المحادثة عند بدء لعبة جديدة.</p>
-    <div class="chatlog" id="chatlog">${msgs.length ? msgs.map(m=>`<div class="bub ${m.from==='p'?'me':'st'}">${esc(m.text)}<span class="tm">${m.from==='p'?'أنت':'الراوي'} · ${fmtT(m.at)}</span></div>`).join('') : '<p class="muted" style="text-align:center;">لا رسائل بعد</p>'}</div>
+    <div class="chatlog" id="chatlog">${msgs.length ? msgs.map(m=>`<div class="bub ${m.from==='p'?'me':'st'}">${esc(m.text)}<span class="tm">${m.from==='p'?'أنت':'الراوي'} · ${fmtT(m.at)}${m.editedAt?' · (معدّلة)':''}</span></div>`).join('') : '<p class="muted" style="text-align:center;">لا رسائل بعد</p>'}</div>
     <textarea id="chat-input" class="plain" rows="3" maxlength="600" placeholder="اكتب سؤالك للراوي…" oninput="S.chatDraft=this.value">${esc(S.chatDraft||'')}</textarea>
     <button class="primary" style="width:100%;margin-top:8px;" onclick="sendChat()">إرسال</button>
   </div>`;
@@ -1416,7 +1427,7 @@ function inboxTab(){
     if(m.kind==='question') return pendingQuestions().includes(m) ? '' : questionCardHtml(m);
     const t = new Date(m.at||0);
     const time = isNaN(t) ? '' : `${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}`;
-    return `<div class="card msg ${i===0 && Date.now()-(m.at||0)<10*60*1000 ? 'new':''}"><div class="lbl"><span>${esc(m.label||'')}</span><span class="en">${time}</span></div><div class="msgtext">${fmt(m.text)}</div>${m.grimoire ? grimoireSnapshotHtml(m.grimoire) : ''}</div>`;
+    return `<div class="card msg ${i===0 && Date.now()-(m.at||0)<10*60*1000 ? 'new':''}"><div class="lbl"><span>${esc(m.label||'')}${m.editedAt?' <span class="muted">(معدّلة)</span>':''}</span><span class="en">${time}</span></div><div class="msgtext">${fmt(m.text)}</div>${m.grimoire ? grimoireSnapshotHtml(m.grimoire) : ''}</div>`;
   }).join('');
 }
 // The Spy's view of the Storyteller's grimoire: every real character, who is dead, and the reminder markers.
