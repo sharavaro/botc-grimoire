@@ -1128,7 +1128,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.17.1';
+const APP_BUILD = '2026.12.22.1';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -12475,8 +12475,10 @@ function appMarkArtistAsked(a){
 function appSpecVal(v, actor){ return typeof v==='function' ? v(actor) : v; }
 // Returns the choice spec for this step and actor, or null if the phone shouldn't be asked.
 function appChoiceSpec(step, actor){
-  const bucket = APP_PHONE_CHOICES[game.script||'tb'];
-  const spec = bucket ? bucket[step] || null : null;
+  // Mixed games (any 2 or all 3 scripts): use each mixed script's phone choices. A character
+  // belongs to exactly one script, so there is never a clash between them.
+  let spec = null;
+  for(const k of activeScriptKeys()){ const bucket = APP_PHONE_CHOICES[k]; if(bucket && bucket[step]){ spec = bucket[step]; break; } }
   if(!spec) return null;
   const ph = spec.phase || 'night';           // 'night' (default), 'day', or 'any'
   if(ph!=='any' && game.subphase!==ph) return null;
