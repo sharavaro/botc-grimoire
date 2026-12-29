@@ -444,6 +444,9 @@ bdi{unicode-bidi:isolate;}
 body.m-ui .court-topbar{padding:10px 12px;gap:6px;flex-wrap:wrap;}
 body.m-ui .court-title{font-size:17px;}
 body.m-ui .court-board-area{overflow-y:auto;}
+/* The board scrolls on phones, so the browser would take a one-finger drag as a scroll and cancel
+   the rope. Tokens that can start a rope opt out; the empty background still scrolls. */
+.court-token[onpointerdown], .court-token [onpointerdown]{touch-action:none;}
 body.m-ui .court-board-wrap{top:40px;transform:translateX(-50%);width:min(84vw, calc(100vh - 370px), 560px);}
 body.m-ui .court-token-avatar{width:60px;height:60px;font-size:22px;}
 body.m-ui .court-token-name{font-size:13px;margin-top:4px;}
@@ -1134,7 +1137,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.23.1';
+const APP_BUILD = '2026.12.29.1';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -5368,6 +5371,16 @@ function courtDragStart(e, pid){
   if(wrapEl) wrapEl.classList.add('court-dragging');
   document.addEventListener('pointermove', courtDragMove);
   document.addEventListener('pointerup', courtDragEnd);
+  document.addEventListener('pointercancel', courtDragCancel);
+}
+// The browser or system interrupted the drag: clear the rope and nominate nobody.
+function courtDragCancel(){
+  document.removeEventListener('pointermove', courtDragMove);
+  document.removeEventListener('pointerup', courtDragEnd);
+  document.removeEventListener('pointercancel', courtDragCancel);
+  courtDragFromId = null;
+  const wrapEl = document.querySelector('.court-board-wrap'); if(wrapEl) wrapEl.classList.remove('court-dragging');
+  const svg = document.getElementById('court-nom-line-svg'); if(svg) svg.innerHTML = '';
 }
 function courtDragMove(e){
   if(!courtDragFromId) return;
@@ -5386,6 +5399,7 @@ function courtDragMove(e){
 function courtDragEnd(e){
   document.removeEventListener('pointermove', courtDragMove);
   document.removeEventListener('pointerup', courtDragEnd);
+  document.removeEventListener('pointercancel', courtDragCancel);
   { const wrapEl = document.querySelector('.court-board-wrap'); if(wrapEl) wrapEl.classList.remove('court-dragging'); }
   if(!courtDragFromId) return;
   const el = document.elementFromPoint(e.clientX, e.clientY);
