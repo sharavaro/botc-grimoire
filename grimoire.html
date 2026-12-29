@@ -1137,7 +1137,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.29.1';
+const APP_BUILD = '2026.12.29.2';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -6840,6 +6840,7 @@ function resolvePukkaOvernight(){
   game.players.forEach(p=>{
     if(p.pukkaPoisonedAtNight === game.nightNum - 1 && p.alive){
       p.alive = false;
+      p.diedAtNight = game.nightNum;   // died tonight, like any other night kill (hidden from the Professor)
       p.markers = (p.markers||[]).filter(m=>m!=='pukka_poison');
       if(!p.markers.includes('pukka_pending_revival')) p.markers.push('pukka_pending_revival');
       p.pukkaRevivesAtNight = game.nightNum + 1;
@@ -6939,6 +6940,9 @@ function wouldDemonActTonight(demonCharName){
 function computeNightSteps(){
   const order = game.nightNum===1 ? FIRST_NIGHT_ORDER : OTHER_NIGHT_ORDER;
   let steps = order.filter(step=>{
+    // The Moonchild never wakes: they choose publicly, by day, once they learn they died. The
+    // day card records that choice and the chosen player dies the following night.
+    if(step==='Moonchild') return false;
     const holders = game.players.filter(p=>p.character===step || (p.isDrunk && p.drunkCover===step));
     const info = CHAR_LOOKUP[step];
     if(holders.length>0){
@@ -6952,8 +6956,8 @@ function computeNightSteps(){
         if(step==='Ravenkeeper' && holder.alive) return false;
         if(step==='Empath' && !holder.alive) return false;
         if(step==='Oracle' && !holder.alive) return false;
-        if((step==='Sage' || step==='Moonchild') && holder.alive) return false;
-        if((step==='Sage' || step==='Moonchild') && holder.reactiveCardActive) return true;
+        if(step==='Sage' && holder.alive) return false;
+        if(step==='Sage' && holder.reactiveCardActive) return true;
         if(step==='Juggler' && game.nightNum!==2) return false;
         if(step==='Godfather' && game.nightNum!==1 && game.lastExecutedWasOutsiderAtDay !== game.dayNum) return false;
         if(step==='Assassin' && game.nightNum===1) return false;
@@ -7229,8 +7233,8 @@ function resolveStepRows(step){
     if(step==='Ravenkeeper' && holder.alive) return false;
     if(step==='Empath' && !holder.alive) return false;
     if(step==='Oracle' && !holder.alive) return false;
-    if((step==='Sage' || step==='Moonchild') && holder.alive) return false;
-    if((step==='Sage' || step==='Moonchild') && holder.reactiveCardActive) return true;
+    if(step==='Sage' && holder.alive) return false;
+    if(step==='Sage' && holder.reactiveCardActive) return true;
     if(step==='Juggler' && game.nightNum!==2) return false;
     if(step==='Godfather' && game.nightNum!==1 && game.lastExecutedWasOutsiderAtDay !== game.dayNum) return false;
     if(step==='Assassin' && game.nightNum===1) return false;
@@ -8546,7 +8550,8 @@ function pickControlsHtmlInner(step){
     if(!professor || hasMarker(professor,'ability_used')) return '';
     const k = keyFor(step);
     const pick = game.infoPicks[k] || {};
-    const deadPlayers = game.players.filter(x=>!x.alive);
+    const deadPlayers = professorTargets();
+    if(!deadPlayers.length) return `<p class="muted" style="font-size:12.5px;">No dead players to choose from yet (anyone who died tonight is not shown).</p>`;
     return `
       <div class="char-strip">
         <select onchange="setProfessorTarget(this.value)">
@@ -9172,6 +9177,7 @@ function toggleMarkerAndRefreshKeepOpen(pid, mid){
 function setMoonchildTarget(k, targetId){
   game.infoPicks[k] = game.infoPicks[k] || {};
   game.infoPicks[k].p1 = targetId;
+  game.moonchildPendingKillId = null;   // changing the choice cancels the previous one
   checkGoonTargeted(targetId, 'Moonchild');
   if(targetId){
     const target = game.players.find(x=>x.id===targetId);
@@ -9182,7 +9188,7 @@ function setMoonchildTarget(k, targetId){
         // no death, matching the spec exactly.
         logAction(`Moonchild chose ${target.name} — no effect (Moonchild is drunk or poisoned).`);
       } else {
-        showConfirm(`The Moonchild has chosen a good character, would you like to execute ${target.name} (${target.character})?`, ()=>{
+        showConfirm(`The Moonchild has chosen a good character, should ${target.name} (${target.character}) die tonight?`, ()=>{
           const t = game.players.find(x=>x.id===targetId);
           if(!t || !t.alive) return;
           if(game.subphase==='night'){
@@ -9279,8 +9285,9 @@ function checkReactiveDeathTrigger(p, isDemonKill){
     p.reactiveCardActive = true;
     showInfo(`${p.name} (Sage) is now dead — give them their information.`);
   } else if(p.character==='Moonchild'){
+    // No pop-up and nothing at night: choosing is the Moonchild's own job, publicly, after the
+    // death is declared. This only puts the quiet reminder on the day screen.
     p.reactiveCardActive = true;
-    showInfo(`${p.name} (Moonchild) is now dead — give them their information.`);
   } else if(p.character==='Klutz'){
     showInfo(`${p.name} (Klutz) has died — tell them to publicly choose a living player now.`);
   } else if(p.character==='Sweetheart'){
@@ -9543,6 +9550,9 @@ function confirmSailorTarget(k){
   saveGame();
   refreshPlay();
 }
+// Who the Professor can be offered: dead players the town already knows about. Anyone who died
+// earlier the same night is left out — offering them would reveal a death nobody has been told of.
+function professorTargets(){ return game.players.filter(x=>!x.alive && x.diedAtNight!==game.nightNum); }
 function setProfessorTarget(targetId){
   const k = keyFor('Professor');
   game.infoPicks[k] = game.infoPicks[k] || {};
@@ -11362,13 +11372,18 @@ function reactiveDeadCardsHtml(isLastCard){
     const info = CHAR_LOOKUP[step];
     const k = keyFor(step);
     const text = game.messageOverrides[k] !== undefined ? game.messageOverrides[k] : withHeader(messageFor(step, p));
-    // Moonchild chooses a player, so she needs the ask message first (same as her night card);
-    // Sage makes no choice, so she only ever gets the single info message.
-    const askKey = `${k}-ask`;
-    const askText = game.messageOverrides[askKey] !== undefined ? game.messageOverrides[askKey] : withHeader(`لقد مِتَّ — اختر لاعبًا حيًا واحدًا: الليلة، إذا كان من الأخيار، فإنه يموت.`);
     const isMoonchild = step==='Moonchild';
-    const moonchildPicked = !!(game.infoPicks[k] && game.infoPicks[k].p1);
     appCurrentActor = p; // so the phone-answer strip and the ask button target this exact player
+    if(isMoonchild) return `
+      <div class="panel">
+        <h3 style="margin:0;"><bdi>${escapeHtml(p.name)}</bdi> — Moonchild 💀</h3>
+        <div class="muted" style="font-size:12px;margin-top:4px;">${info ? info.ability : ''}</div>
+        <p style="font-size:13.5px;margin:10px 0 6px;">🌙 Reminder: once their death is declared, the Moonchild must publicly choose a living player. It's up to them to do it, so there is nothing to send.</p>
+        <div class="muted" style="font-size:12px;">When they announce it, record who they chose:</div>
+        ${pickControlsHtml(step)}
+        ${cardFooterButtonsHtml(`markReactiveCardHandled('${p.id}')`, null, null, isLastOfGroup)}
+      </div>
+    `;
     return `
       <div class="panel">
         <div class="row between">
@@ -11378,18 +11393,9 @@ function reactiveDeadCardsHtml(isLastCard){
           </div>
         </div>
         <div class="muted" style="font-size:12px;margin-top:4px;">${info ? info.ability : ''}</div>
-        ${isMoonchild ? `
-          <div class="muted" style="font-size:11px;margin-top:6px;">1 — Ask who they choose</div>
-          <div class="muted" style="font-size:10px;">To ${escapeHtml(p.name)}</div>
-          ${msgBoxWithButtons(`<div class="msg-box" dir="auto" contenteditable="true" oninput="storeOverride('${askKey}', this.innerText)">${escapeHtmlBr(askText)}</div>`, `copyStepMessage('${askKey}', this)`, p ? (appChoiceSpec('Moonchild', p) ? `appAskChoiceFromBox('Moonchild', '${p.id}', this)` : `sendStepMessageWA('${p.id}', this)`) : null)}
-          <div class="hr" style="margin:10px 0;"></div>
-        ` : ''}
         ${pickControlsHtml(step)}
-        ${(!isMoonchild || moonchildPicked) ? `
-        <div class="muted" style="font-size:11px;margin-top:6px;">${isMoonchild ? '2 — Result' : ''}</div>
         <div class="muted" style="font-size:10px;">To ${escapeHtml(p.name)}</div>
         ${msgBoxWithButtons(`<div class="msg-box" dir="auto" contenteditable="true" oninput="storeOverride('${k}', this.innerText)">${escapeHtmlBr(text)}</div>`, `copyStepMessage('${k}', this)`, p ? `sendStepMessageWA('${p.id}', this)` : null)}
-        ` : ''}
         ${cardFooterButtonsHtml(`markReactiveCardHandled('${p.id}')`, null, null, isLastOfGroup)}
       </div>
     `;
@@ -11511,6 +11517,44 @@ function svSavantHtml(isLastCard){
 // `${day}` key (older saved games still read correctly); a Philosopher-Savant gets `${day}-${id}`.
 function savantStoreKey(sv){ return (sv && sv.character==='Savant') ? String(game.dayNum) : `${game.dayNum}-${sv.id}`; }
 function savantDoneKey(sv){ return (sv && sv.character==='Savant') ? `Savant-${game.dayNum}-done` : `Savant-${game.dayNum}-${sv.id}-done`; }
+// 'vortox' — a living Vortox makes both statements false, even if the Savant is also drunk or
+//            poisoned (wiki). Only a Barista's "sober & healthy" grant beats it.
+// 'same'   — otherwise drunk or poisoned: two false or two true, the Storyteller's choice.
+// 'normal' — one true, one false.
+function savantMode(sv){
+  if(!isUnreliable(sv)) return 'normal';
+  return game.players.some(x=>x.character==='Vortox' && x.alive) ? 'vortox' : 'same';
+}
+function makeSavantStatements(sv, kind){
+  const mode = savantMode(sv);
+  const k = mode==='vortox' ? 'false' : (kind || 'false');
+  const base = {mode, kind: mode==='normal' ? null : k, auto:true};
+  if(mode==='normal') return Object.assign(base, generateSavantStatements(sv));
+  const list = shuffle(savantSuggestions(sv)[k+'Text'].slice());
+  return Object.assign(base, {trueText: list[0]||'', falseText: list[1]||''});
+}
+// Today's statements. Ones the app filled in are rebuilt if the Savant's state changes (a Vortox
+// appears, poison wears off…); ones you wrote, picked or already sent are never replaced silently.
+function savantStatementsFor(sv){
+  const sk = savantStoreKey(sv);
+  let st = game.savantStatements[sk];
+  if(!st || (st.auto && st.mode!==savantMode(sv))){ st = game.savantStatements[sk] = makeSavantStatements(sv); saveGame(); }
+  return st;
+}
+// Which kind both statements must be when they match ('false' under a Vortox, whatever was picked before).
+function savantKind(sv, st){ return savantMode(sv)==='vortox' ? 'false' : ((st && st.kind) || 'false'); }
+function savantStatementsMismatch(sv, st){
+  if(!st.trueText && !st.falseText) return false;
+  const now = savantMode(sv), was = st.mode || 'normal';
+  if(was===now) return false;
+  return !(was==='same' && now==='vortox' && st.kind==='false') && !(was==='vortox' && now==='same');
+}
+function rebuildSavantStatements(pid){ const sv = savantById(pid); game.savantStatements[savantStoreKey(sv)] = makeSavantStatements(sv); saveGame(); refreshPlay(); }
+function setSavantKind(kind, pid){
+  const sv = savantById(pid); if(savantMode(sv)!=='same') return;
+  game.savantStatements[savantStoreKey(sv)] = makeSavantStatements(sv, kind);
+  saveGame(); refreshPlay();
+}
 function savantById(pid){ return savantActors().find(p=>p.id===pid) || game.players.find(p=>p.id===pid) || null; }
 function svSavantCardHtml(savant, isLastCard){
   // Includes a dead Savant with an active Bone Collector grant — same reasoning as Artist:
@@ -11536,33 +11580,29 @@ function svSavantCardHtml(savant, isLastCard){
       </div>
     `;
   }
-  const unreliable = isUnreliable(savant);
-  const saved = game.savantStatements[sk];
-  let trueText, falseText;
-  if(unreliable){
-    trueText = saved && saved.trueText!==undefined ? saved.trueText : '';
-    falseText = saved && saved.falseText!==undefined ? saved.falseText : '';
-  } else if(saved){
-    trueText = saved.trueText; falseText = saved.falseText;
-  } else {
-    const stmts = generateSavantStatements(savant);
-    game.savantStatements[sk] = stmts;
-    saveGame();
-    trueText = stmts.trueText; falseText = stmts.falseText;
-  }
+  const mode = savantMode(savant);
+  const st = savantStatementsFor(savant);
+  const trueText = st.trueText, falseText = st.falseText;
+  // What each box should hold: 'true' or 'false'.
+  const kinds = mode==='normal' ? (st.swapped ? ['false','true'] : ['true','false']) : [savantKind(savant, st), savantKind(savant, st)];
+  const kindNote = x=>`<span style="color:${x==='true'?'#4caf6a':'#e0483f'};">should be ${x==='true'?'TRUE':'FALSE'}</span>`;
+  const mismatch = savantStatementsMismatch(savant, st);
   const b1 = `savant-box-1-${pid}`, b2 = `savant-box-2-${pid}`;
   return `
     <div class="panel">
       <h3 style="margin:0;"><bdi>${escapeHtml(savant.name)}</bdi> — ${roleLabel}: today's two statements</h3>
       ${viaPhil ? `<span class="warn-pill" style="background:var(--gold);color:var(--ink);">🧠 Philosopher's extra role</span>` : ''}
       ${deadIconHtml}${statusIconsHtml ? `<div style="margin-top:4px;">${statusIconsHtml}</div>` : ''}
-      ${unreliable ? `<p class="muted" style="color:var(--warn);">Ability malfunctioning — no guaranteed true/false split. Write both freely.</p>` : ''}
+      ${mode==='vortox' ? `<p style="color:var(--warn);font-size:13px;margin:8px 0 0;">🌪️ Vortox in play — both statements must be FALSE.</p>` : ''}
+      ${mode==='same' ? `<p style="color:var(--warn);font-size:13px;margin:8px 0 6px;">Drunk or poisoned — give two false or two true statements.</p>
+        <div class="row" style="gap:6px;">${['false','true'].map(x=>`<button class="pool-chip ${savantKind(savant, st)===x?'on':''}" onclick="setSavantKind('${x}','${pid}')">${x==='false'?'Both false':'Both true'}</button>`).join('')}</div>` : ''}
+      ${mismatch ? `<div class="jinx-box">⚠️ These statements were written before the Savant's state changed. <button class="ghost small" onclick="rebuildSavantStatements('${pid}')">Replace both</button></div>` : ''}
       <div class="muted" style="font-size:10px;margin-top:6px;">To ${escapeHtml(savant.name)}</div>
-      <div class="eyebrow" style="margin-top:2px;">Statement 1 <span class="muted" style="text-transform:none;letter-spacing:0;">— ${unreliable ? 'your choice' : 'the true one'} (only you see this note)</span></div>
+      <div class="eyebrow" style="margin-top:2px;">Statement 1 <span class="muted" style="text-transform:none;letter-spacing:0;">— ${kindNote(kinds[0])} (only you see this note)</span></div>
       <div class="msg-box" id="${b1}" dir="auto" contenteditable="true" oninput="storeSavantStatement('trueText', this.innerText, '${pid}')">${escapeHtmlBr(trueText)}</div>
       ${savantSuggestionChipsHtml('trueText', savant)}
       <button class="ghost small" style="margin-top:4px;" onclick="translateBoxToArabic('${b1}', 'trueText', this, '${pid}')">🌐 Translate to Arabic</button>
-      <div class="eyebrow" style="margin-top:10px;">Statement 2 <span class="muted" style="text-transform:none;letter-spacing:0;">— ${unreliable ? 'your choice' : 'the false one'}</span></div>
+      <div class="eyebrow" style="margin-top:10px;">Statement 2 <span class="muted" style="text-transform:none;letter-spacing:0;">— ${kindNote(kinds[1])}</span></div>
       <div class="msg-box" id="${b2}" dir="auto" contenteditable="true" oninput="storeSavantStatement('falseText', this.innerText, '${pid}')">${escapeHtmlBr(falseText)}</div>
       ${savantSuggestionChipsHtml('falseText', savant)}
       <button class="ghost small" style="margin-top:4px;" onclick="translateBoxToArabic('${b2}', 'falseText', this, '${pid}')">🌐 Translate to Arabic</button>
@@ -11570,7 +11610,7 @@ function svSavantCardHtml(savant, isLastCard){
         <button class="ghost small" onclick="copySavantStatements(this, '${pid}')" title="Copy both">📋</button>
         <button class="ghost small" onclick="sendSavantWA(this, '${pid}')" title="Send to this player's phone">${SEND_ICON}</button>
         <button class="ghost small" onclick="clearSavantStatements('${pid}')">Clear &amp; write my own</button>
-        <button class="ghost small" onclick="swapSavantStatements('${pid}')" title="Swap the two boxes, so the true statement is not always the first one the Savant reads">⇅ Swap order</button>
+        ${mode==='normal' ? `<button class="ghost small" onclick="swapSavantStatements('${pid}')" title="Swap the two boxes, so the true statement is not always the first one the Savant reads">⇅ Swap order</button>` : ''}
         <button class="ghost small" onclick="newSavantSuggestions('${pid}')" title="Show a different set of suggestions">🎲 New suggestions</button>
       </div>
       ${cardFooterButtonsHtml(`toggleDayCardCollapse('${k}')`, null, null, isLastCard)}
@@ -11624,10 +11664,14 @@ function savantSuggestions(sv){
 }
 function savantSuggestionChipsHtml(field, sv){
   const st = game.savantStatements[savantStoreKey(sv)] || {};
-  const which = st.swapped ? (field==='trueText' ? 'falseText' : 'trueText') : field;   // after a swap the true list follows the true box
+  // Drunk, poisoned or Vortox: both boxes offer the same kind. Otherwise one true and one false
+  // (after a swap the true list follows the true box).
+  const which = savantMode(sv)!=='normal' ? savantKind(sv, st)+'Text'
+    : (st.swapped ? (field==='trueText' ? 'falseText' : 'trueText') : field);
+  const other = st[field==='trueText' ? 'falseText' : 'trueText'];
   const list = savantSuggestions(sv)[which] || [];
   if(!list.length) return '';
-  return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px;" dir="rtl">${list.map((t,i)=>`<button class="ghost small" style="font-size:12px;padding:4px 9px;text-align:start;border-color:${which==='trueText'?'#4caf6a':'#c9394a'};" onclick="applySavantSuggestion('${field}','${which}',${i},'${sv.id}')">${escapeHtml(t)}</button>`).join('')}</div>`;
+  return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px;" dir="rtl">${list.map((t,i)=>t===other ? '' : `<button class="ghost small" style="font-size:12px;padding:4px 9px;text-align:start;border-color:${which==='trueText'?'#4caf6a':'#c9394a'};" onclick="applySavantSuggestion('${field}','${which}',${i},'${sv.id}')">${escapeHtml(t)}</button>`).join('')}</div>`;
 }
 function applySavantSuggestion(field, which, i, pid){
   const sv = savantById(pid);
@@ -11639,7 +11683,7 @@ function applySavantSuggestion(field, which, i, pid){
 function newSavantSuggestions(pid){ ui.savantSug = ui.savantSug || {}; const sv = savantById(pid); delete ui.savantSug[sv ? savantStoreKey(sv) : String(game.dayNum)]; refreshPlay(); }
 function swapSavantStatements(pid){
   const sv = savantById(pid); const sk = sv ? savantStoreKey(sv) : String(game.dayNum);
-  const st = game.savantStatements[sk] = game.savantStatements[sk] || generateSavantStatements(sv);
+  const st = game.savantStatements[sk] = game.savantStatements[sk] || makeSavantStatements(sv);
   const a = st.trueText; st.trueText = st.falseText; st.falseText = a;
   st.swapped = !st.swapped;
   saveGame(); refreshPlay();
@@ -11656,6 +11700,7 @@ function sendSavantWA(btn, pid){
   const b1 = document.getElementById('savant-box-1-'+pid);
   const b2 = document.getElementById('savant-box-2-'+pid);
   const text = withHeader(`المعلومة الأولى: ${b1 ? b1.innerText : ''}\n\n\nالمعلومة الثانية: ${b2 ? b2.innerText : ''}`);
+  const st = game.savantStatements[savantStoreKey(savant)]; if(st) st.auto = false;   // sent: keep it as it is
   sendToPlayerText(savant.id, text, btn, 'day');
 }
 function generateSavantStatements(sv){
@@ -11663,7 +11708,7 @@ function generateSavantStatements(sv){
   const randomP = shuffle(alivePlayers)[0];
   const trueText = randomP ? `${randomP.name} من فريق ${isEvil(randomP)?'الأشرار':'الأخيار'}.` : '';
   const outsiderCount = game.players.filter(p=>p.character && TYPE_OF[p.character]==='outsider').length;
-  const wrongCount = outsiderCount + (Math.random()<0.5 ? 1 : -1);
+  const wrongCount = outsiderCount + (outsiderCount===0 || Math.random()<0.5 ? 1 : -1);
   const falseText = `يوجد ${Math.max(0,wrongCount)} من الغرباء (Outsiders) في اللعبة.`;
   return {trueText, falseText};
 }
@@ -11693,13 +11738,18 @@ async function translateBoxToArabic(boxId, field, btn, pid){
 }
 function storeSavantStatement(field, text, pid){
   const sv = pid ? savantById(pid) : null; const sk = sv ? savantStoreKey(sv) : String(game.dayNum);
-  game.savantStatements[sk] = game.savantStatements[sk] || generateSavantStatements(sv);
-  game.savantStatements[sk][field] = text;
+  const st = game.savantStatements[sk] = game.savantStatements[sk] || makeSavantStatements(sv);
+  // Edited by hand from here on: remember which state it was written for, never auto-replace it.
+  if(st.auto && sv) st.mode = savantMode(sv);
+  st.auto = false;
+  st[field] = text;
   saveGame();
 }
 function clearSavantStatements(pid){
   const sv = pid ? savantById(pid) : null;
-  game.savantStatements[sv ? savantStoreKey(sv) : String(game.dayNum)] = {trueText:'', falseText:''};
+  const key = sv ? savantStoreKey(sv) : String(game.dayNum);
+  const old = game.savantStatements[key] || {};
+  game.savantStatements[key] = {trueText:'', falseText:'', auto:false, mode: sv ? savantMode(sv) : 'normal', kind: old.kind||null};
   saveGame();
   refreshPlay();
 }
@@ -12590,12 +12640,9 @@ const APP_PHONE_CHOICES = {
       apply:(k,ids)=>{ setInnkeeperPendingTarget(k,'p1',ids[0]); setInnkeeperPendingTarget(k,'p2',ids[1]); }, ask:'اختر لاعبين: لا يمكن أن يموتا الليلة، لكن أحدهما يصبح مخمورًا حتى الغسق.' },
     'Gambler': { n:1, chars:appAllChars, manual:true, key:()=>keyFor('Gambler'), eligible:a=>game.players.slice(),
       apply:(k,ids,ch)=>{ setGamblerGuess(k,'player',ids[0]); setGamblerGuess(k,'char',ch); }, ask:'اختر لاعبًا وخمّن شخصيته: إذا أخطأت تموت.' },
-    // A dead Moonchild publicly names a living player (night or day). Nothing happens until the Storyteller applies it.
-    'Moonchild': { phase:'any', n:1, manual:true, key:()=>keyFor('Moonchild'), eligible:a=>appAliveNotSelf(a),
-      apply:(k,ids)=>setMoonchildTarget(k, ids[0]), ask:'لقد مِتَّ — اختر لاعبًا حيًا واحدًا: الليلة، إذا كان من الأخيار، فإنه يموت.' },
     'Courtier': { n:0, chars:appAllChars, skip:true, manual:true, key:()=>keyFor('Courtier'), eligible:a=>[],
       apply:(k,ids,ch)=>setCourtierTarget(ch), ask:'مرة واحدة في اللعبة: اختر شخصية تصبح مخمورة لثلاث ليالٍ وثلاثة أيام، أو لا أحد.' },
-    'Professor': { n:1, skip:true, manual:true, key:()=>keyFor('Professor'), eligible:a=>game.players.filter(x=>!x.alive),
+    'Professor': { n:1, skip:true, manual:true, key:()=>keyFor('Professor'), eligible:a=>professorTargets(),
       apply:(k,ids)=>setProfessorTarget(ids[0]), ask:'مرة واحدة في اللعبة: اختر لاعبًا ميتًا لإعادته للحياة إن كان من القرويين، أو لا أحد.' },
     'Godfather': Object.assign(appDemonKill('Godfather', (k,id)=>setDemonPendingKillTarget(k,id)), {
       when:a=>game.nightNum!==1 && game.lastExecutedWasOutsiderAtDay===game.dayNum, ask:'أُعدم أحد الغرباء اليوم: اختر لاعبًا ليموت الليلة.' }),
