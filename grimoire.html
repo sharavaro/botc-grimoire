@@ -1062,7 +1062,7 @@ const MARKERS = [
   {id:'grandchild', label:'Grandchild', icon:'👶', color:'#7fd4e8', scripts:['bmr']},
   {id:'devils_advocate_protected', label:"Devil's Advocate protection", icon:'🛡️', color:'#8a4fd4', scripts:['bmr']},
   {id:'pukka_poison', label:'Poisoned by Pukka (dies next night)', iconSvg:'<svg width="14" height="14" viewBox="0 0 24 24" style="vertical-align:-3px;"><line x1="10.5" y1="2" x2="10.5" y2="9" stroke="#a8e6b0" stroke-width="1.6" stroke-linecap="round"/><line x1="13.5" y1="2" x2="13.5" y2="9" stroke="#a8e6b0" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="15" r="7.5" fill="#4caf6a" stroke="#a8e6b0" stroke-width="1.6"/></svg>', color:'#7fb069', scripts:['bmr']},
-  {id:'pukka_pending_revival', label:'Killed by Pukka (revives next night)', icon:'🌙', color:'#7f8fc9', scripts:['bmr']},
+  {id:'pukka_pending_revival', label:'Killed by Pukka', icon:'🌙', color:'#7f8fc9', scripts:['bmr']},
 ];
 function markerById(id){ return MARKERS.find(m=>m.id===id); }
 // Returns the number of "Advance to Night/Day" clicks remaining before this specific marker
@@ -1137,7 +1137,7 @@ let customIcons = {}; // persisted map of character name -> user-uploaded icon (
    ========================================================================== */
 // App build label, shown under the title in the topbar. Bump on every delivered change
 // (date-based; add .2, .3 ... for a second release on the same day).
-const APP_BUILD = '2026.12.29.2';
+const APP_BUILD = '2026.12.29.3';
 const BAKED_IN_ROSTER_VERSION = 2;
 const BAKED_IN_ROSTER = [
   { name: "عمر", phone: "+96552225112" },
@@ -6833,8 +6833,8 @@ function confirmAssignChar(pid){
   closeModal();
 }
 // BMR Pukka: called whenever the storyteller advances to a new night. Resolves the delayed
-// consequences of Pukka's poison — the player poisoned last night dies tonight, and the player
-// who died two nights ago (from Pukka) is revived tonight.
+// consequence of Pukka's poison — the player poisoned last night dies tonight, "then becomes
+// healthy": the poison ends, but they stay dead. A normal Demon kill in every other way.
 function resolvePukkaOvernight(){
   if(!game || !scriptHas('bmr')) return;
   game.players.forEach(p=>{
@@ -6843,17 +6843,13 @@ function resolvePukkaOvernight(){
       p.diedAtNight = game.nightNum;   // died tonight, like any other night kill (hidden from the Professor)
       p.markers = (p.markers||[]).filter(m=>m!=='pukka_poison');
       if(!p.markers.includes('pukka_pending_revival')) p.markers.push('pukka_pending_revival');
-      p.pukkaRevivesAtNight = game.nightNum + 1;
+      p.ghostVoteUsed = false;
       p.markerExpiry = p.markerExpiry || {};
       p.markerExpiry.pukka_pending_revival = game.totalAdvanceClicks + 2;
       p.pukkaPoisonedAtNight = null;
-    }
-    if(p.pukkaRevivesAtNight === game.nightNum && !p.alive){
-      p.alive = true;
-      p.ghostVoteUsed = false;
-      p.markers = (p.markers||[]).filter(m=>m!=='pukka_pending_revival');
-      p.pukkaRevivesAtNight = null;
-      handleResurrection(p);
+      logAction(`${p.name} died from the Pukka's poison.`);
+      checkReactiveDeathTrigger(p, true);
+      checkGrandmotherDeathLink(p);
     }
   });
 }
@@ -9214,7 +9210,7 @@ function setMoonchildTarget(k, targetId){
   saveGame();
   refreshPlay();
 }
-// Applied to any player genuinely revived from the dead (Professor, Pukka's revival,
+// Applied to any player genuinely revived from the dead (Professor,
 // Shabaloth's revival, a reverted kill selection, etc. — but NOT Mayor's redirect, since that's
 // a correction rather than a narrative resurrection). Resets once-per-game ability usage, and
 // if their character is a "first night only" / "you start knowing" type, they act as if this
@@ -10248,8 +10244,8 @@ function confirmVigormortisPoisonChoice(chosenId){
     checkGrandmotherDeathLink(target);
   }
 }
-// BMR Pukka: poisons the target now; the actual death/revival is resolved automatically
-// on the next two night-advances (see resolvePukkaOvernight).
+// BMR Pukka: poisons the target now; the actual death is resolved automatically
+// on the next night-advance (see resolvePukkaOvernight).
 function setPitHagPendingTarget(k, field, value){
   game.infoPicks[k] = game.infoPicks[k] || {};
   game.infoPicks[k][field] = value;
@@ -11420,15 +11416,17 @@ function philosopherBorrowing(charName){
 }
 // Everyone acting as Savant today: the real Savant (alive, or revived by the Bone Collector) and
 // a Philosopher who borrowed the ability. Both visit the Storyteller and get their own statements.
+// Holds this day character, or is the Drunk who believes they do (they visit you just the same).
+function actsAsDayChar(p, name){ return p.character===name || (p.character==='Drunk' && p.isDrunk && p.drunkCover===name); }
 function savantActors(){
-  const list = game.players.filter(p=>p.character==='Savant' && (p.alive || hasActiveBoneCollectorGrant(p)));
+  const list = game.players.filter(p=>actsAsDayChar(p,'Savant') && (p.alive || hasActiveBoneCollectorGrant(p)));
   const ph = philosopherBorrowing('Savant');
   if(ph && !list.includes(ph)) list.push(ph);
   return list;
 }
 // Everyone acting as Artist: the real Artist and/or a Philosopher who borrowed it.
 function artistActors(){
-  const list = game.players.filter(p=>p.character==='Artist' && (p.alive || hasActiveBoneCollectorGrant(p)));
+  const list = game.players.filter(p=>actsAsDayChar(p,'Artist') && (p.alive || hasActiveBoneCollectorGrant(p)));
   const ph = philosopherBorrowing('Artist');
   if(ph && !list.includes(ph)) list.push(ph);
   return list;
@@ -11457,13 +11455,13 @@ function svArtistCardHtml(artist, isLastCard){
 function artistRoundHtml(artist, round, isLastCard){
   const isRound2 = round===2;
   const k = (isRound2 ? 'Artist-round2-done-' : 'Artist-done-') + artist.id;
-  const viaPhil = artist.character!=='Artist';
+  const viaPhil = artist.character==='Philosopher';
   const skippedToday = isRound2 ? artist.artistRound2SkippedAtDay===game.dayNum : artist.artistSkippedAtDay===game.dayNum;
   const collapsed = skippedToday || !!(ui.collapsedNightCards && ui.collapsedNightCards[k]);
   const isUsed = isRound2 ? !!artist.artistRound2Used : artistUsed(artist);
   const usedAtDay = isRound2 ? artist.artistRound2UsedAtDay : artist.artistUsedAtDay;
   const roundLabel = isRound2 ? ' (2nd activation — Barista)' : '';
-  const roleLabel = viaPhil ? 'Artist (via Philosopher)' : 'Artist';
+  const roleLabel = viaPhil ? 'Artist (via Philosopher)' : (artist.character==='Drunk' ? 'Artist 🍺 (the Drunk)' : 'Artist');
   const statusIconsHtml = (!isRound2 && (artist.markers||[]).length) ? `<span style="margin-left:8px;">${(artist.markers||[]).map(mid=>{const m=markerById(mid); return m?`<span title="${m.label}" style="margin-right:3px;">${m.iconSvg || m.icon}</span>`:'';}).join('')}</span>` : '';
   const deadIconHtml = (!isRound2 && !artist.alive) ? `<span style="font-size:15px;margin-left:6px;" title="Dead">💀</span>` : '';
   if(collapsed){
@@ -11523,7 +11521,8 @@ function savantDoneKey(sv){ return (sv && sv.character==='Savant') ? `Savant-${g
 // 'normal' — one true, one false.
 function savantMode(sv){
   if(!isUnreliable(sv)) return 'normal';
-  return game.players.some(x=>x.character==='Vortox' && x.alive) ? 'vortox' : 'same';
+  // The Drunk is an Outsider with no Townsfolk ability, so the Vortox doesn't bind them.
+  return sv.character!=='Drunk' && game.players.some(x=>x.character==='Vortox' && x.alive) ? 'vortox' : 'same';
 }
 function makeSavantStatements(sv, kind){
   const mode = savantMode(sv);
@@ -11562,8 +11561,8 @@ function svSavantCardHtml(savant, isLastCard){
   // wrongly injected into the night order (which has no card for her at all).
   if(!savant) return '';
   const pid = savant.id;
-  const viaPhil = savant.character!=='Savant';
-  const roleLabel = viaPhil ? 'Savant (via Philosopher)' : 'Savant';
+  const viaPhil = savant.character==='Philosopher';
+  const roleLabel = viaPhil ? 'Savant (via Philosopher)' : (savant.character==='Drunk' ? 'Savant 🍺 (the Drunk)' : 'Savant');
   const sk = savantStoreKey(savant);
   const k = savantDoneKey(savant);
   const collapsed = !!(ui.collapsedNightCards && ui.collapsedNightCards[k]);
@@ -11632,6 +11631,7 @@ function buildSavantSuggestions(savant){
   const outsiders = ps.filter(p=>typeOf(p)==='outsider').length;
   const evilAlive = alive.filter(p=>isEvil(p)).length;
   const inPlay = new Set(ps.map(realChar));
+  if(savant && savant.isDrunk && savant.drunkCover) inPlay.add(savant.drunkCover);   // never tell the Drunk their own cover isn't in play
   const notInPlay = shuffle(ALL_CHARS.map(c=>c.name).filter(n=>!inPlay.has(n) && TYPE_OF[n]!=='traveller'));
   const inPlayGood = shuffle(ps.filter(p=>!isEvil(p) && (!savant || p.id!==savant.id)).map(realChar));
   const T = [], F = [];
